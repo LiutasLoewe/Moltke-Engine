@@ -10,6 +10,8 @@ members = [
     "crates/moltke-gameplay",
     "crates/moltke-presentation",
     "crates/moltke-runtime",
+    "crates/moltke-net",
+    "crates/moltke-app",
 ]
 
 [workspace.package]
@@ -23,3 +25,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }

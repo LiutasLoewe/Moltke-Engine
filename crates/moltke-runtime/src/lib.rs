@@ -166,6 +166,67 @@ impl RuntimeHost {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObserverFrame {
+    pub tick: Tick,
+    pub state_hash: CanonicalStateHash,
+    pub command_outcomes: usize,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ObserverRun {
+    frames: Vec<ObserverFrame>,
+}
+
+impl ObserverRun {
+    pub fn record(&mut self, tick: Tick, state_hash: CanonicalStateHash, command_outcomes: usize) {
+        self.frames.push(ObserverFrame {
+            tick,
+            state_hash,
+            command_outcomes,
+        });
+    }
+
+    pub fn frames(&self) -> &[ObserverFrame] {
+        &self.frames
+    }
+
+    pub fn clear(&mut self) {
+        self.frames.clear();
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PerformanceBudget {
+    pub max_memory_bytes: u64,
+    pub max_ticks_per_second: u64,
+}
+
+impl Default for PerformanceBudget {
+    fn default() -> Self {
+        Self {
+            max_memory_bytes: 8 * 1024 * 1024 * 1024,
+            max_ticks_per_second: 10,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PerformanceSample {
+    pub elapsed_seconds: u64,
+    pub ticks: u64,
+}
+
+impl PerformanceSample {
+    pub fn ticks_per_second(&self) -> u64 {
+        self.ticks.checked_div(self.elapsed_seconds).unwrap_or(0)
+    }
+
+    pub fn meets_tick_target(&self, budget: PerformanceBudget) -> bool {
+        self.ticks_per_second() >= budget.max_ticks_per_second
+    }
+}
+
 fn system_seed(state_hash: CanonicalStateHash, tick: Tick, system_id: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in state_hash

@@ -20,6 +20,14 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            libasound2-dev libgl1-mesa-dev libwayland-dev libx11-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxi-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxrandr-dev pkg-config
       - name: Install stable Rust tools
         run: |
           rustup update stable --no-self-update

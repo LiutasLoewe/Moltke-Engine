@@ -17,6 +17,10 @@ pub enum GameplayModule {
     Economy,
     Military,
     Population,
+    Logistics,
+    Combat,
+    Research,
+    Missions,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -25,6 +29,10 @@ pub struct GameplayState {
     pub diplomacy: DiplomacyState,
     pub economy: EconomyState,
     pub military: MilitaryState,
+    pub logistics: LogisticsState,
+    pub combat: CombatState,
+    pub research: ResearchState,
+    pub missions: MissionState,
 }
 
 impl GameplayState {
@@ -48,6 +56,10 @@ impl GameplayState {
         self.diplomacy.validate()?;
         self.economy.validate()?;
         self.military.validate(graph)?;
+        self.logistics.validate(graph)?;
+        self.combat.validate(graph)?;
+        self.research.validate()?;
+        self.missions.validate()?;
         Ok(())
     }
 
@@ -60,7 +72,7 @@ impl GameplayState {
         cost_overrides: &BTreeMap<EdgeId, Option<u32>>,
     ) -> Result<GameplayTickReport, GameplayError> {
         let plan = self.prepare_tick(tick)?;
-        Ok(self.apply_tick(plan, graph, cost_overrides))
+        Ok(self.apply_tick(tick, plan, graph, cost_overrides))
     }
 
     fn prepare_tick(&self, tick: Tick) -> Result<GameplayTickPlan, GameplayError> {
@@ -86,6 +98,7 @@ impl GameplayState {
 
     fn apply_tick(
         &mut self,
+        tick: Tick,
         plan: GameplayTickPlan,
         graph: &MapGraph,
         cost_overrides: &BTreeMap<EdgeId, Option<u32>>,
@@ -104,11 +117,35 @@ impl GameplayState {
         } else {
             Vec::new()
         };
+        let logistics = if self.is_enabled(GameplayModule::Logistics) {
+            self.logistics.advance_routes(&mut self.economy)
+        } else {
+            Vec::new()
+        };
+        let combat = if self.is_enabled(GameplayModule::Combat) {
+            self.combat.resolve_battles(&mut self.diplomacy)
+        } else {
+            Vec::new()
+        };
+        let research = if self.is_enabled(GameplayModule::Research) {
+            self.research.advance_all()
+        } else {
+            Vec::new()
+        };
+        let missions = if self.is_enabled(GameplayModule::Missions) {
+            self.missions.advance_all(tick)
+        } else {
+            Vec::new()
+        };
         GameplayTickReport {
             expired_treaties,
             production: economy.production,
             population_needs: economy.population_needs,
             movement,
+            logistics,
+            combat,
+            research,
+            missions,
         }
     }
 }
@@ -132,6 +169,10 @@ pub struct GameplayTickReport {
     pub production: Vec<ProductionResult>,
     pub population_needs: Vec<NeedOutcome>,
     pub movement: Vec<MovementOutcome>,
+    pub logistics: Vec<TradeResult>,
+    pub combat: Vec<CombatResult>,
+    pub research: Vec<ResearchResult>,
+    pub missions: Vec<MissionResult>,
 }
 
 /// A campaign save combines core simulation data and optional gameplay data.
@@ -187,6 +228,7 @@ impl Campaign {
         let event_commands = event_engine.evaluate(&mut self.simulation, events)?;
         let command_outcomes = self.simulation.step()?;
         let gameplay = self.gameplay.apply_tick(
+            next_tick,
             gameplay_plan,
             self.simulation.state().map_graph(),
             movement_costs,
@@ -580,11 +622,21 @@ pub struct War {
     pub warscore_bp: i16,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PeaceOffer {
+    pub id: u64,
+    pub war_id: u64,
+    pub proposer: EntityId,
+    pub recipient: EntityId,
+    pub terms: BTreeMap<String, i64>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiplomacyState {
     relations: BTreeMap<(EntityId, EntityId), i16>,
     treaties: BTreeMap<u64, Treaty>,
     wars: BTreeMap<u64, War>,
+    peace_offers: BTreeMap<u64, PeaceOffer>,
 }
 
 impl DiplomacyState {
@@ -640,6 +692,35 @@ impl DiplomacyState {
             .ok_or(GameplayError::UnknownWar(war_id))
     }
 
+    pub fn propose_peace(&mut self, offer: PeaceOffer) -> Result<(), GameplayError> {
+        if offer.id == 0
+            || offer.proposer == offer.recipient
+            || !self.wars.contains_key(&offer.war_id)
+            || offer.terms.is_empty()
+            || offer.terms.keys().any(|key| !valid_key(key))
+        {
+            return Err(GameplayError::InvalidPeaceOffer(offer.id));
+        }
+        if self.peace_offers.contains_key(&offer.id) {
+            return Err(GameplayError::DuplicatePeaceOffer(offer.id));
+        }
+        self.peace_offers.insert(offer.id, offer);
+        Ok(())
+    }
+
+    pub fn accept_peace(&mut self, offer_id: u64) -> Result<PeaceOffer, GameplayError> {
+        let offer = self
+            .peace_offers
+            .remove(&offer_id)
+            .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
+        self.wars.remove(&offer.war_id);
+        Ok(offer)
+    }
+
+    pub fn peace_offers(&self) -> &BTreeMap<u64, PeaceOffer> {
+        &self.peace_offers
+    }
+
     pub fn wars(&self) -> &BTreeMap<u64, War> {
         &self.wars
     }
@@ -667,6 +748,16 @@ impl DiplomacyState {
                 return Err(GameplayError::InvalidWar(*id));
             }
             validate_war(war)?;
+        }
+        for (id, offer) in &self.peace_offers {
+            if *id != offer.id
+                || offer.proposer == offer.recipient
+                || !self.wars.contains_key(&offer.war_id)
+                || offer.terms.is_empty()
+                || offer.terms.keys().any(|key| !valid_key(key))
+            {
+                return Err(GameplayError::InvalidPeaceOffer(*id));
+            }
         }
         Ok(())
     }
@@ -881,6 +972,433 @@ pub struct MovementOutcome {
     pub edges_traversed: u32,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TradeRoute {
+    pub id: u64,
+    pub from_owner: EntityId,
+    pub to_owner: EntityId,
+    pub resource: ResourceId,
+    pub amount: i64,
+    pub path: Path,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LogisticsState {
+    routes: BTreeMap<u64, TradeRoute>,
+}
+
+impl LogisticsState {
+    pub fn add_route(&mut self, route: TradeRoute, graph: &MapGraph) -> Result<(), GameplayError> {
+        if route.id == 0
+            || route.amount <= 0
+            || route.from_owner == route.to_owner
+            || route.path.nodes.is_empty()
+            || route.path.nodes.len() != route.path.edges.len() + 1
+            || !route
+                .path
+                .nodes
+                .iter()
+                .all(|node| graph.nodes().contains_key(node))
+        {
+            return Err(GameplayError::InvalidTradeRoute(route.id));
+        }
+        for (index, edge_id) in route.path.edges.iter().enumerate() {
+            let edge = graph
+                .edges()
+                .get(edge_id)
+                .ok_or(GameplayError::InvalidTradeRoute(route.id))?;
+            if edge.from != route.path.nodes[index] || edge.to != route.path.nodes[index + 1] {
+                return Err(GameplayError::InvalidTradeRoute(route.id));
+            }
+        }
+        if self.routes.contains_key(&route.id) {
+            return Err(GameplayError::DuplicateTradeRoute(route.id));
+        }
+        self.routes.insert(route.id, route);
+        Ok(())
+    }
+
+    pub fn routes(&self) -> &BTreeMap<u64, TradeRoute> {
+        &self.routes
+    }
+
+    pub fn advance_routes(&mut self, economy: &mut EconomyState) -> Vec<TradeResult> {
+        let mut results = Vec::with_capacity(self.routes.len());
+        for route in self.routes.values() {
+            let available = economy.stock(route.from_owner, &route.resource);
+            let delivered = route.amount.min(available);
+            if delivered > 0 {
+                economy.inventory.insert(
+                    (route.from_owner, route.resource.clone()),
+                    available - delivered,
+                );
+                let destination = (route.to_owner, route.resource.clone());
+                let destination_stock = economy.inventory.get(&destination).copied().unwrap_or(0);
+                if let Some(updated) = destination_stock.checked_add(delivered) {
+                    economy.inventory.insert(destination, updated);
+                    results.push(TradeResult {
+                        route_id: route.id,
+                        delivered,
+                        source_remaining: available - delivered,
+                    });
+                } else {
+                    economy
+                        .inventory
+                        .insert((route.from_owner, route.resource.clone()), available);
+                }
+            } else {
+                results.push(TradeResult {
+                    route_id: route.id,
+                    delivered: 0,
+                    source_remaining: available,
+                });
+            }
+        }
+        results
+    }
+
+    pub fn validate(&self, graph: &MapGraph) -> Result<(), GameplayError> {
+        for (id, route) in &self.routes {
+            if *id != route.id {
+                return Err(GameplayError::InvalidTradeRoute(*id));
+            }
+            let mut copy = LogisticsState::default();
+            copy.add_route(route.clone(), graph)
+                .map_err(|_| GameplayError::InvalidTradeRoute(route.id))?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TradeResult {
+    pub route_id: u64,
+    pub delivered: i64,
+    pub source_remaining: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Battle {
+    pub id: u64,
+    pub war_id: u64,
+    pub location: moltke_core::NodeId,
+    pub attacker: EntityId,
+    pub defender: EntityId,
+    pub attacker_strength: i64,
+    pub defender_strength: i64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CombatState {
+    battles: BTreeMap<u64, Battle>,
+}
+
+impl CombatState {
+    pub fn add_battle(&mut self, battle: Battle, graph: &MapGraph) -> Result<(), GameplayError> {
+        if battle.id == 0
+            || battle.war_id == 0
+            || battle.attacker == battle.defender
+            || battle.attacker_strength <= 0
+            || battle.defender_strength <= 0
+            || !graph.nodes().contains_key(&battle.location)
+        {
+            return Err(GameplayError::InvalidBattle(battle.id));
+        }
+        if self.battles.contains_key(&battle.id) {
+            return Err(GameplayError::DuplicateBattle(battle.id));
+        }
+        self.battles.insert(battle.id, battle);
+        Ok(())
+    }
+
+    pub fn battles(&self) -> &BTreeMap<u64, Battle> {
+        &self.battles
+    }
+
+    pub fn resolve_battles(&mut self, diplomacy: &mut DiplomacyState) -> Vec<CombatResult> {
+        let ids: Vec<_> = self.battles.keys().copied().collect();
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            let battle = self.battles.remove(&id).expect("battle id from map");
+            let attacker_loss = battle
+                .attacker_strength
+                .max(1)
+                .saturating_mul(battle.defender_strength.max(1))
+                .div_euclid(
+                    battle
+                        .attacker_strength
+                        .saturating_add(battle.defender_strength)
+                        .max(1),
+                );
+            let defender_loss = battle
+                .defender_strength
+                .max(1)
+                .saturating_mul(battle.attacker_strength.max(1))
+                .div_euclid(
+                    battle
+                        .attacker_strength
+                        .saturating_add(battle.defender_strength)
+                        .max(1),
+                );
+            let attacker_remaining = battle.attacker_strength.saturating_sub(attacker_loss);
+            let defender_remaining = battle.defender_strength.saturating_sub(defender_loss);
+            let attacker_won = attacker_remaining > defender_remaining;
+            let warscore_delta = i16::try_from(
+                (battle
+                    .attacker_strength
+                    .abs_diff(battle.defender_strength)
+                    .min(10_000)) as i64
+                    / 100,
+            )
+            .unwrap_or(100);
+            let delta = if attacker_won {
+                warscore_delta.max(1)
+            } else {
+                -warscore_delta.max(1)
+            };
+            let _ = diplomacy.add_warscore(battle.war_id, delta);
+            results.push(CombatResult {
+                battle_id: battle.id,
+                attacker_remaining,
+                defender_remaining,
+                attacker_won,
+            });
+        }
+        results
+    }
+
+    pub fn validate(&self, graph: &MapGraph) -> Result<(), GameplayError> {
+        for (id, battle) in &self.battles {
+            if *id != battle.id
+                || battle.attacker_strength <= 0
+                || battle.defender_strength <= 0
+                || !graph.nodes().contains_key(&battle.location)
+            {
+                return Err(GameplayError::InvalidBattle(*id));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CombatResult {
+    pub battle_id: u64,
+    pub attacker_remaining: i64,
+    pub defender_remaining: i64,
+    pub attacker_won: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Technology {
+    pub id: String,
+    pub owner: EntityId,
+    pub prerequisites: BTreeSet<String>,
+    pub progress: u64,
+    pub required_progress: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ResearchState {
+    technologies: BTreeMap<String, Technology>,
+    completed: BTreeMap<EntityId, BTreeSet<String>>,
+    research_points_per_tick: BTreeMap<EntityId, u64>,
+}
+
+impl ResearchState {
+    pub fn add_technology(&mut self, technology: Technology) -> Result<(), GameplayError> {
+        if !valid_key(&technology.id)
+            || technology.required_progress == 0
+            || technology.prerequisites.contains(&technology.id)
+        {
+            return Err(GameplayError::InvalidTechnology(technology.id));
+        }
+        if self.technologies.contains_key(&technology.id) {
+            return Err(GameplayError::DuplicateTechnology(technology.id));
+        }
+        self.technologies.insert(technology.id.clone(), technology);
+        Ok(())
+    }
+
+    pub fn set_research_points(&mut self, owner: EntityId, points: u64) {
+        self.research_points_per_tick.insert(owner, points);
+    }
+
+    pub fn complete(&self, owner: EntityId, technology: &str) -> bool {
+        self.completed
+            .get(&owner)
+            .is_some_and(|items| items.contains(technology))
+    }
+
+    pub fn advance_all(&mut self) -> Vec<ResearchResult> {
+        let ids: Vec<_> = self.technologies.keys().cloned().collect();
+        let completed_snapshot = self.completed.clone();
+        let mut results = Vec::new();
+        for id in ids {
+            let completed_before = self
+                .technologies
+                .get(&id)
+                .and_then(|tech| {
+                    completed_snapshot
+                        .get(&tech.owner)
+                        .filter(|set| set.contains(&id))
+                })
+                .is_some();
+            if completed_before {
+                continue;
+            }
+            let owner = self.technologies[&id].owner;
+            let prerequisites_met = self
+                .technologies
+                .get(&id)
+                .map(|tech| {
+                    tech.prerequisites.iter().all(|required| {
+                        completed_snapshot
+                            .get(&owner)
+                            .is_some_and(|set| set.contains(required))
+                    })
+                })
+                .unwrap_or(false);
+            if !prerequisites_met {
+                continue;
+            }
+            let points = self
+                .research_points_per_tick
+                .get(&owner)
+                .copied()
+                .unwrap_or(0);
+            let tech = self
+                .technologies
+                .get_mut(&id)
+                .expect("technology id from map");
+            if points == 0 {
+                results.push(ResearchResult {
+                    technology_id: id.clone(),
+                    owner,
+                    progress: tech.progress,
+                    completed: false,
+                });
+                continue;
+            }
+            tech.progress = tech.progress.saturating_add(points);
+            let completed = tech.progress >= tech.required_progress;
+            if completed {
+                self.completed.entry(owner).or_default().insert(id.clone());
+            }
+            results.push(ResearchResult {
+                technology_id: id,
+                owner,
+                progress: tech.progress,
+                completed,
+            });
+        }
+        results
+    }
+
+    pub fn validate(&self) -> Result<(), GameplayError> {
+        for tech in self.technologies.values() {
+            if !valid_key(&tech.id)
+                || tech.required_progress == 0
+                || tech.prerequisites.contains(&tech.id)
+            {
+                return Err(GameplayError::InvalidTechnology(tech.id.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResearchResult {
+    pub technology_id: String,
+    pub owner: EntityId,
+    pub progress: u64,
+    pub completed: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Mission {
+    pub id: String,
+    pub owner: EntityId,
+    pub progress: u64,
+    pub required_progress: u64,
+    pub expires_at: Option<Tick>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MissionState {
+    missions: BTreeMap<String, Mission>,
+    progress_per_tick: BTreeMap<EntityId, u64>,
+}
+
+impl MissionState {
+    pub fn add_mission(&mut self, mission: Mission) -> Result<(), GameplayError> {
+        if !valid_key(&mission.id) || mission.required_progress == 0 {
+            return Err(GameplayError::InvalidMission(mission.id));
+        }
+        if self.missions.contains_key(&mission.id) {
+            return Err(GameplayError::DuplicateMission(mission.id));
+        }
+        self.missions.insert(mission.id.clone(), mission);
+        Ok(())
+    }
+
+    pub fn set_progress_per_tick(&mut self, owner: EntityId, progress: u64) {
+        self.progress_per_tick.insert(owner, progress);
+    }
+
+    pub fn advance_all(&mut self, tick: Tick) -> Vec<MissionResult> {
+        let ids: Vec<_> = self.missions.keys().cloned().collect();
+        let mut results = Vec::new();
+        let mut expired = Vec::new();
+        for id in ids {
+            let mission = self.missions.get_mut(&id).expect("mission id from map");
+            if mission.expires_at.is_some_and(|expires| expires <= tick) {
+                expired.push(id.clone());
+                continue;
+            }
+            let progress = self
+                .progress_per_tick
+                .get(&mission.owner)
+                .copied()
+                .unwrap_or(0);
+            mission.progress = mission.progress.saturating_add(progress);
+            let completed = mission.progress >= mission.required_progress;
+            results.push(MissionResult {
+                mission_id: id,
+                owner: mission.owner,
+                progress: mission.progress,
+                completed,
+            });
+        }
+        for id in expired {
+            self.missions.remove(&id);
+        }
+        results
+    }
+
+    pub fn missions(&self) -> &BTreeMap<String, Mission> {
+        &self.missions
+    }
+
+    pub fn validate(&self) -> Result<(), GameplayError> {
+        for mission in self.missions.values() {
+            if !valid_key(&mission.id) || mission.required_progress == 0 {
+                return Err(GameplayError::InvalidMission(mission.id.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MissionResult {
+    pub mission_id: String,
+    pub owner: EntityId,
+    pub progress: u64,
+    pub completed: bool,
+}
+
 #[derive(Debug)]
 pub enum CampaignSaveError {
     Json(serde_json::Error),
@@ -906,10 +1424,21 @@ pub enum GameplayError {
     InvalidWar(u64),
     DuplicateWar(u64),
     UnknownWar(u64),
+    InvalidPeaceOffer(u64),
+    DuplicatePeaceOffer(u64),
+    UnknownPeaceOffer(u64),
     InvalidUnitStack(UnitStackId),
     DuplicateUnitStack(UnitStackId),
     UnknownUnitStack(UnitStackId),
     InvalidUnitPath(UnitStackId),
+    InvalidTradeRoute(u64),
+    DuplicateTradeRoute(u64),
+    InvalidBattle(u64),
+    DuplicateBattle(u64),
+    InvalidTechnology(String),
+    DuplicateTechnology(String),
+    InvalidMission(String),
+    DuplicateMission(String),
 }
 
 fn valid_key(value: &str) -> bool {
@@ -1060,5 +1589,144 @@ mod tests {
         assert_eq!(campaign.gameplay().economy.stock(owner, &bread), 1);
         assert_eq!(report.gameplay.production[0].cycles, 1);
         assert_eq!(report.gameplay.population_needs[0].consumed, 1);
+    }
+
+    #[test]
+    fn logistics_route_moves_only_available_stock() {
+        use moltke_core::{EdgeId, MapEdge, MapNode, NodeId};
+
+        let mut graph = MapGraph::default();
+        let from = NodeId(1);
+        let to = NodeId(2);
+        graph
+            .add_node(MapNode {
+                id: from,
+                key: "source".to_owned(),
+                position: None,
+                tags: BTreeSet::new(),
+            })
+            .expect("source node");
+        graph
+            .add_node(MapNode {
+                id: to,
+                key: "destination".to_owned(),
+                position: None,
+                tags: BTreeSet::new(),
+            })
+            .expect("destination node");
+        graph
+            .add_edge(MapEdge {
+                id: EdgeId(1),
+                from,
+                to,
+                base_cost: 1,
+                tags: BTreeSet::new(),
+            })
+            .expect("route edge");
+
+        let grain = ResourceId::new("grain").expect("valid resource");
+        let source = EntityId(10);
+        let destination = EntityId(11);
+        let mut economy = EconomyState::default();
+        economy
+            .set_stock(source, grain.clone(), 3)
+            .expect("source stock");
+        let mut logistics = LogisticsState::default();
+        logistics
+            .add_route(
+                TradeRoute {
+                    id: 1,
+                    from_owner: source,
+                    to_owner: destination,
+                    resource: grain.clone(),
+                    amount: 5,
+                    path: Path {
+                        nodes: vec![from, to],
+                        edges: vec![EdgeId(1)],
+                        total_cost: 1,
+                    },
+                },
+                &graph,
+            )
+            .expect("valid route");
+
+        let results = logistics.advance_routes(&mut economy);
+        assert_eq!(results[0].delivered, 3);
+        assert_eq!(economy.stock(source, &grain), 0);
+        assert_eq!(economy.stock(destination, &grain), 3);
+    }
+
+    #[test]
+    fn research_requires_prerequisites_and_missions_can_complete() {
+        let owner = EntityId(1);
+        let mut research = ResearchState::default();
+        research
+            .add_technology(Technology {
+                id: "ironworks".to_owned(),
+                owner,
+                prerequisites: BTreeSet::new(),
+                progress: 0,
+                required_progress: 10,
+            })
+            .expect("base technology");
+        research
+            .add_technology(Technology {
+                id: "railways".to_owned(),
+                owner,
+                prerequisites: BTreeSet::from(["ironworks".to_owned()]),
+                progress: 0,
+                required_progress: 10,
+            })
+            .expect("dependent technology");
+        research.set_research_points(owner, 10);
+        let first = research.advance_all();
+        assert_eq!(first.len(), 1);
+        assert!(research.complete(owner, "ironworks"));
+        assert!(!research.complete(owner, "railways"));
+        let second = research.advance_all();
+        assert!(
+            second
+                .iter()
+                .any(|result| result.completed && result.technology_id == "railways")
+        );
+
+        let mut missions = MissionState::default();
+        missions
+            .add_mission(Mission {
+                id: "secure_supply".to_owned(),
+                owner,
+                progress: 0,
+                required_progress: 2,
+                expires_at: Some(Tick(100)),
+            })
+            .expect("valid mission");
+        missions.set_progress_per_tick(owner, 2);
+        let results = missions.advance_all(Tick(1));
+        assert!(results[0].completed);
+    }
+
+    #[test]
+    fn peace_offer_closes_war_when_accepted() {
+        let mut diplomacy = DiplomacyState::default();
+        diplomacy
+            .declare_war(War {
+                id: 7,
+                casus_belli: "border_dispute".to_owned(),
+                attackers: BTreeSet::from([EntityId(1)]),
+                defenders: BTreeSet::from([EntityId(2)]),
+                warscore_bp: 100,
+            })
+            .expect("valid war");
+        diplomacy
+            .propose_peace(PeaceOffer {
+                id: 3,
+                war_id: 7,
+                proposer: EntityId(1),
+                recipient: EntityId(2),
+                terms: BTreeMap::from([("white_peace".to_owned(), 1)]),
+            })
+            .expect("valid peace offer");
+        assert_eq!(diplomacy.accept_peace(3).expect("accepted offer").war_id, 7);
+        assert!(diplomacy.wars().is_empty());
     }
 }

@@ -12,8 +12,10 @@ Names such as country, province, army, corporation, or population belong to game
 - `moltke-map`: PNG/BMP RGB region and grayscale heightmap import, adjacency graph construction, and seeded grid generation.
 - `moltke-gameplay`: optional diplomacy, economy/production, population needs, military movement, and campaign save bundling.
 - `moltke-ai`: parallel utility scoring over immutable candidates and deterministic result ordering.
+- `moltke-app`: optional native egui shell and authoring tool; it consumes renderer snapshots and keeps scenario editing outside authoritative core state until tick commands are submitted.
+- `moltke-net`: transport-independent lockstep tick barrier, peer command identity checks, and state-hash divergence reporting. It does not implement transport, peer authentication, rollback, or desync recovery.
 
-Renderer/UI, editor, observer and host application crates are still to be built. The runtime API handles generic core systems; adapters for current event and gameplay modules remain to be added.
+The app crate supplies an interactive 2D map, tick controls, province/country inspector, and JSON scenario editing. A production 3D renderer, observer/headless app, and adapters from all gameplay systems into the generic runtime remain to be built. The runtime API handles generic core systems; adapters for current event and gameplay modules remain to be added.
 
 ## Maps and pathfinding
 
@@ -42,5 +44,7 @@ Simulation saves use versioned JSON. Version 4 adds event runtime state and read
 The host controls wall-clock pacing; only integer ticks enter simulation. Commands are ordered by tick/player/sequence. Worker calculations read immutable input and sort results before commands are queued. Rendering, caches, locale resolution, and wall-clock speed remain outside authoritative state.
 
 Multiplayer transport is after 1.0. Before any lockstep claim, Moltke still needs deterministic full-tick orchestration across gameplay modules, cross-build replay checks, a pinned compatibility contract, and desync diagnostics. The VFS content fingerprint is non-cryptographic and does not establish trust in a mod publisher.
+
+`moltke-net` currently provides only the deterministic coordination primitive: every configured peer submits one bounded command batch per next tick, and the coordinator advances after all batches arrive. Its state hashes are divergence diagnostics, not authentication. There is no wire protocol, transport, rollback, prediction, reconnect, or malicious-peer protection; the crate is not yet a production multiplayer implementation.
 
 The TOML map snippets in earlier design notes are schema sketches; no general node/edge TOML loader exists yet. Current map import consumes RGB/heightmap image files and an in-memory palette.

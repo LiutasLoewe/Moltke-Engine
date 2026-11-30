@@ -1,0 +1,12 @@
+[package]
+name = "moltke-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Deterministic lockstep coordination primitives for Moltke"
+
+[dependencies]
+moltke-core = { path = "../moltke-core" }
+serde.workspace = true
+serde_json.workspace = true
