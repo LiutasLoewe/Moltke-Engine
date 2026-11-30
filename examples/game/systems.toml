@@ -28,7 +28,31 @@ enabled_by_default = true
 after = ["economy.production"]
 
 [[systems]]
+id = "logistics.trade"
+phase = "gameplay"
+enabled_by_default = true
+after = ["economy.production"]
+
+[[systems]]
+id = "combat.resolve"
+phase = "gameplay"
+enabled_by_default = true
+after = ["military.movement"]
+
+[[systems]]
+id = "research.advance"
+phase = "gameplay"
+enabled_by_default = true
+after = ["economy.production"]
+
+[[systems]]
+id = "missions.advance"
+phase = "gameplay"
+enabled_by_default = true
+after = ["research.advance"]
+
+[[systems]]
 id = "state.cleanup"
 phase = "cleanup"
 enabled_by_default = true
-after = ["military.movement"]
+after = ["combat.resolve", "logistics.trade", "missions.advance"]

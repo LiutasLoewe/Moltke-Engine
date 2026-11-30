@@ -12,7 +12,9 @@ Moltke is an independent, genre-agnostic strategy simulation engine written in R
 4. `moltke-events` validates data-defined triggers/options and schedules open/resolve commands. Pending choices and cooldowns live in core save state.
 5. `moltke-map` converts RGB region rasters and heightmaps to core graphs and provides deterministic seeded grid generation.
 6. `moltke-gameplay` contains optional diplomacy, economy, population, and military-movement state. `Campaign::advance_tick` plans fallible economy work, evaluates events, advances core commands, then commits gameplay phases. `moltke-ai` ranks independent utility candidates and emits stable command sequences.
-7. `moltke-presentation` builds ordered, immutable map snapshots from a generic graph and explicit tag-driven map-mode definitions. Its typed UI values and bounded nested tooltips are renderer-neutral; frontend applications still own drawing and widget behavior.
+7. `moltke-presentation` builds ordered, immutable map snapshots from a generic graph and explicit tag-driven map-mode definitions. Its typed UI values and bounded nested tooltips are renderer-neutral.
+8. `moltke-app` renders those snapshots in a native egui window, provides tick controls and map modes, and edits/saves scenario graph, ownership, stability, and starting values.
+9. `moltke-net` enforces all-peer tick barriers and verifies state hashes for bounded lockstep sessions. It does not provide a transport or rollback.
 8. `moltke-runtime` binds scheduled IDs to compiled Rust systems. Each system reads the same immutable snapshot, uses a random stream derived from the prior state/tick/system ID, and returns typed commands; the host queues the complete batch before advancing one tick.
 
 ## Tick and determinism contract
@@ -30,4 +32,4 @@ Moltke is an independent, genre-agnostic strategy simulation engine written in R
 
 ## Current limits
 
-The current implementation is a foundation, not a complete 1.0 engine. `RuntimeHost` executes generic core systems; `Campaign::advance_tick` still owns event and gameplay orchestration, and those modules need adapters before they can participate in the general schedule. A GPU renderer, widget toolkit, editor and observer apps, reference-game content, stress qualification, and network transport remain open roadmap work.
+The current implementation is a foundation, not a complete 1.0 engine. `RuntimeHost` executes generic core systems; `Campaign::advance_tick` still owns event and gameplay orchestration, and those modules need adapters before they can participate in the general schedule. A production GPU renderer, expanded widget system, observer app, reference-game content, stress qualification, transport, rollback, and multiplayer recovery remain open roadmap work.

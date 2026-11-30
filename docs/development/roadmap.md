@@ -18,19 +18,27 @@
 
 **Implemented:** PNG/BMP RGB region import, grayscale heightmap reading, adjacency graph creation, seeded grid generation, initial diplomacy/relations/treaties/warscore, resource stockpiles and production rules, population needs/ideology shares, unit movement/supply consumption, campaign save bundling, deterministic parallel utility scoring, and a fixed campaign tick order coordinating event evaluation, core commands, and enabled gameplay modules. Economy tick updates are staged before inventory changes are committed.
 
-**Still required:** full trade/logistics networks, peace negotiation and province transfers, configurable combat, government/cores/buildings, complete pops and ideology simulation, research, AI candidate generation, and simulation-integrated system registration.
+**Implemented additions:** trade-route stock movement, battle resolution tied to warscore, peace offers, technology prerequisite/progress state, mission progress state, and observer/performance measurement types. The modules are campaign-saveable and advance in the fixed gameplay phase.
+
+**Still required:** dynamic trade capacity and supply-flow modeling, province transfer terms, government/cores/buildings, complete pops and ideology simulation, richer AI candidate generation, and simulation-integrated system registration.
 
 ## Milestone 4 — Renderer, UI, tools, and reference game
 
 **Implemented interface:** renderer-neutral graph snapshots, ordered tag-driven map-mode styles, typed UI field values, and bounded nested tooltip data in `moltke-presentation`.
 
-**Not implemented yet:** custom Rust 2D/3D `wgpu` renderer, simulation-fed political/terrain/diplomacy/economy map data, dynamic borders and unit visuals, widget toolkit and layout, map/scenario editor, in-game console, observer/headless app, and a complete historically themed sample campaign using independently licensed content.
+**Implemented additions:** dependency-free SVG map preview export, campaign observer-frame recording, and `moltke-app`, a native egui map shell with live tick controls, map modes, province/country inspection, and JSON scenario editing (province creation, bidirectional map connections, owner/stability/start-value editing).
+
+**Not implemented yet:** production GPU renderer, expanded live gameplay overlays and UI layouts, in-game console, observer/headless app, and a complete historically themed sample campaign using independently licensed content.
 
 ## Milestone 5 — 1.0 hardening
 
-**Not implemented yet:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, save/replay migration coverage, Windows release packaging, dependency/license inventory, and public modder/developer documentation.
+**Implemented:** tag-driven GitHub Actions release workflow that validates tests/format/Clippy, builds native Windows x86-64, Linux x86-64, and macOS ARM64 app binaries, and publishes portable archives with documentation and example mods.
+
+**Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, save/replay migration coverage, signed/notarized binaries and OS-native installer formats, dependency/license inventory, and public modder/developer documentation.
 
 Online multiplayer follows 1.0. Replays and state hashes are available as foundations; cross-machine lockstep support is not claimed.
+
+**Lockstep foundation:** `moltke-net` enforces bounded per-peer command batches and all-peer tick barriers, then records/verifies bounded state-hash history. It is transport-independent and does not implement sockets, peer authentication, rollback, or desync recovery. Online multiplayer remains post-1.0.
 
 ## Release gates
 

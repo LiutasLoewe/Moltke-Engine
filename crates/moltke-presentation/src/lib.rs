@@ -143,6 +143,65 @@ impl MapRenderSnapshot {
             edges,
         })
     }
+
+    /// Exports a bounded, dependency-free 2D SVG. It is useful for in-engine
+    /// previews and tooling; OpenGL/Vulkan/wgpu remains a separate renderer
+    /// responsible for GPU presentation.
+    pub fn to_svg(&self) -> String {
+        let mut output = String::from(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"720\" viewBox=\"0 0 1280 720\">",
+        );
+        output.push_str("<rect width=\"1280\" height=\"720\" fill=\"#111827\"/>");
+        for edge in &self.edges {
+            let Some(from) = self.nodes.iter().find(|node| node.id == edge.from) else {
+                continue;
+            };
+            let Some(to) = self.nodes.iter().find(|node| node.id == edge.to) else {
+                continue;
+            };
+            let (x1, y1) = svg_position(from.position, from.id.0);
+            let (x2, y2) = svg_position(to.position, to.id.0);
+            use fmt::Write;
+            let _ = writeln!(
+                output,
+                "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"#94a3b8\" stroke-width=\"2\"/>"
+            );
+        }
+        for node in &self.nodes {
+            let (x, y) = svg_position(node.position, node.id.0);
+            let fill = format!(
+                "#{:02x}{:02x}{:02x}",
+                node.style.fill_rgba[0], node.style.fill_rgba[1], node.style.fill_rgba[2]
+            );
+            let border = format!(
+                "#{:02x}{:02x}{:02x}",
+                node.style.border_rgba[0], node.style.border_rgba[1], node.style.border_rgba[2]
+            );
+            use fmt::Write;
+            let _ = writeln!(
+                output,
+                "<circle cx=\"{x}\" cy=\"{y}\" r=\"18\" fill=\"{fill}\" stroke=\"{border}\" stroke-width=\"3\"><title>{}</title></circle>",
+                node.key.replace('&', "&amp;").replace('<', "&lt;")
+            );
+        }
+        output.push_str("</svg>");
+        output
+    }
+}
+
+fn svg_position(position: Option<Position3>, id: u32) -> (i64, i64) {
+    position
+        .map(|value| {
+            (
+                (value.x.clamp(-640, 640) + 640).clamp(20, 1260),
+                (value.y.clamp(-360, 360) + 360).clamp(20, 700),
+            )
+        })
+        .unwrap_or_else(|| {
+            let column = i64::from(id % 20);
+            let row = i64::from(id / 20);
+            (40 + column * 60, 40 + row * 60)
+        })
 }
 
 /// Values bound to a UI view without coupling the simulation to a widget
@@ -248,3 +307,62 @@ impl fmt::Display for PresentationError {
 }
 
 impl std::error::Error for PresentationError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moltke_core::{MapEdge, MapGraph, MapNode};
+
+    #[test]
+    fn map_snapshot_exports_bounded_svg_preview() {
+        let mut graph = MapGraph::default();
+        graph
+            .add_node(MapNode {
+                id: NodeId(1),
+                key: "alpha".to_owned(),
+                position: Some(Position3 {
+                    x: 100,
+                    y: 100,
+                    z: 0,
+                }),
+                tags: BTreeSet::new(),
+            })
+            .expect("node");
+        graph
+            .add_node(MapNode {
+                id: NodeId(2),
+                key: "beta".to_owned(),
+                position: Some(Position3 {
+                    x: 300,
+                    y: 200,
+                    z: 0,
+                }),
+                tags: BTreeSet::new(),
+            })
+            .expect("node");
+        graph
+            .add_edge(MapEdge {
+                id: EdgeId(1),
+                from: NodeId(1),
+                to: NodeId(2),
+                base_cost: 1,
+                tags: BTreeSet::new(),
+            })
+            .expect("edge");
+        let mode = MapModeDefinition {
+            id: MapModeId::new("terrain").expect("mode"),
+            tag_priority: Vec::new(),
+            styles: BTreeMap::new(),
+            default_style: NodeStyle {
+                fill_rgba: [40, 120, 80, 255],
+                border_rgba: [220, 220, 220, 255],
+            },
+        };
+        let snapshot = MapRenderSnapshot::build(&graph, &mode, Tick(1)).expect("snapshot");
+        let svg = snapshot.to_svg();
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("<circle"));
+        assert!(svg.contains("<line"));
+        assert!(svg.ends_with("</svg>"));
+    }
+}
