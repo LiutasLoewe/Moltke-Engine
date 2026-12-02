@@ -1316,8 +1316,8 @@ fn run_content_probe() -> Result<String, String> {
 
     let mut vfs = VirtualFileSystem::default();
     for package in &order {
-        let package_dir = content_root.join("mods").join(&package.id);
-        vfs.mount_directory(package.id.clone(), package_dir)
+        let package_defines_dir = content_root.join("mods").join(&package.id).join("defines");
+        vfs.mount_directory(package.id.clone(), package_defines_dir)
             .map_err(|error| format!("{error:?}"))?;
     }
 
@@ -1325,7 +1325,7 @@ fn run_content_probe() -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     let registry = SystemRegistry::from_toml("systems.toml", &schedule_toml)
         .map_err(|error| format!("{error:?}"))?;
-    let effective = vfs.read_text("defines/economy.toml")
+    let effective = vfs.read_text("economy.toml")
         .map_err(|error| format!("{error:?}"))?
         .unwrap_or("missing");
     let fingerprint = vfs.fingerprint();
