@@ -760,10 +760,6 @@ impl Game {
             if !self.can_empire_colonize(RIVAL_ID, RIVAL_ENTITY, target) {
                 return;
             }
-            queued.push(CommandAction::TransferProvince {
-                province_id: ProvinceId(target),
-                new_owner: Some(RIVAL_ID),
-            });
             last_action = format!("Chartered a colony in {}", self.system(target).name);
             policy = "Expansionist";
             next_colony_population = next_colony_population.saturating_add(1_200);
@@ -790,6 +786,9 @@ impl Game {
                 _ => return,
             }
         }
+
+        // Commit the actual top-ranked command, not just its diagnostic action ID.
+        queued.push(best.command.clone());
 
         let next_turns = self.rival_ai_turns().saturating_add(1);
         for (field, value) in [
