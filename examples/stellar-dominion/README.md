@@ -38,6 +38,18 @@ The example is intentionally excluded from the engine workspace. Its path depend
 - **AI advisor:** multi-worker utility scoring ranks available colonization targets.
 - **Campaign controls:** pause/resume, single-tick stepping, variable tick speed, save/load JSON, and a live canonical state checksum.
 
+## Data and script examples
+
+The Engine Lab loads its examples from actual files in this directory:
+
+- `content/game.toml`: game manifest and enabled module list.
+- `content/mods/stellar_base/`: base package manifest and economy definitions.
+- `content/mods/stellar_balance/`: dependent balance package overriding the base economy definitions.
+- `content/systems.toml`: TOML-defined event, command, economy and research schedule.
+- `scripts/species_bootstrap.lua`: sandboxed Lua script returning typed entity commands.
+
+The content probe parses the manifests, resolves the dependency order, mounts each package directory into the virtual filesystem, reports the winning override and fingerprints the effective content tree. The Lua probe loads the script file, evaluates it in an isolated bounded VM and submits its returned commands to a disposable simulation.
+
 ## Engine Lab
 
 Open **Engine Lab** and press **Run all module probes**. These isolated checks call the actual v1 APIs; they do not mutate the active campaign.
