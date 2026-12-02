@@ -1,8 +1,8 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
 use moltke_content::{
-    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemDefinition, SystemPhase,
-    SystemRegistry, VirtualFileSystem,
+    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemRegistry,
+    VirtualFileSystem,
 };
 use moltke_core::{
     CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EntityId, EventId,
@@ -66,7 +66,7 @@ impl GalaxyMode {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct StarSystem {
     id: u32,
     name: &'static str,
@@ -712,6 +712,9 @@ impl Game {
                 let progress = (self.mission_progress as f32 / 50.0).clamp(0.0, 1.0);
                 ui.label(egui::RichText::new("Survey the frontier").size(11.0));
                 ui.add(egui::ProgressBar::new(progress).text(format!("{}/50", self.mission_progress)));
+                if self.mission_completed {
+                    ui.label(egui::RichText::new("✓ Directive completed").size(10.0).color(Color32::from_rgb(117, 202, 145)));
+                }
                 ui.label(egui::RichText::new(format!("{} / 8 systems under your flag", self.empire_system_count())).size(10.0).color(Color32::GRAY));
             });
         });
@@ -1496,6 +1499,45 @@ mod tests {
         assert_eq!(game.campaign.simulation().state().map_graph().edges().len(), 34);
         assert_eq!(game.empire_system_count(), 2);
         assert!(game.can_colonize(2));
+    }
+
+    #[test]
+    fn galaxy_generation_is_repeatable_for_the_same_seed() {
+        let (first_systems, first_graph) = generate_galaxy(123_456);
+        let (second_systems, second_graph) = generate_galaxy(123_456);
+        assert_eq!(first_systems, second_systems);
+        assert_eq!(first_graph.nodes(), second_graph.nodes());
+        assert_eq!(first_graph.edges(), second_graph.edges());
+        assert_eq!(first_systems.len(), 12);
+    }
+
+    #[test]
+    fn different_galaxy_seeds_change_generated_system_profiles() {
+        let (first_systems, _) = generate_galaxy(123_456);
+        let (second_systems, _) = generate_galaxy(654_321);
+        assert_ne!(first_systems, second_systems);
+    }
+
+    #[test]
+    fn galaxy_seed_survives_campaign_save_round_trip() {
+        let game = Game::new_with_seed(987_654);
+        let save = game.campaign.to_save_json().expect("campaign serializes");
+        let loaded = Campaign::from_save_json(&save).expect("campaign reloads");
+        let saved_seed = loaded.simulation().state().entities()
+            .get(GALAXY_META_ENTITY)
+            .and_then(|entity| entity.components.get("campaign"))
+            .and_then(|fields| fields.get("galaxy_seed"));
+        assert_eq!(saved_seed, Some(&ComponentValue::Integer(987_654)));
+    }
+
+    #[test]
+    fn engine_component_probes_execute_successfully() {
+        assert!(run_raster_import_probe().is_ok());
+        assert!(run_content_probe().is_ok());
+        assert!(run_lua_probe().is_ok());
+        assert!(run_runtime_probe().is_ok());
+        assert!(run_replay_probe().is_ok());
+        assert!(run_lockstep_probe().is_ok());
     }
 
     #[test]
