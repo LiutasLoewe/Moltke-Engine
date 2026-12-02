@@ -1168,8 +1168,10 @@ fn generate_galaxy(seed: u64) -> (Vec<StarSystem>, MapGraph) {
         let source_node = generated.graph.nodes().get(&node_id).expect("generated node exists");
         let source_position = source_node.position.expect("generated node has a position");
         let terrain = u32::from(*generated.terrain_by_node.get(&node_id).expect("terrain generated for every node"));
-        let x = 65 + source_position.x * 285 + if source_position.y % 2 == 1 { 80 } else { 0 };
-        let y = 55 + source_position.y * 285 + if source_position.x % 2 == 1 { 35 } else { 0 };
+        let jitter_x = i64::from((terrain + id % 3) % 4) * 11 - 16;
+        let jitter_y = i64::from((terrain * 3 + id % 5) % 5) * 8 - 16;
+        let x = 50 + source_position.x * 270 + if source_position.y % 2 == 1 { 70 } else { 0 } + jitter_x;
+        let y = 40 + source_position.y * 270 + if source_position.x % 2 == 1 { 30 } else { 0 } + jitter_y;
         let name_index = (name_offset + index as usize * 5) % STAR_NAMES.len();
         let name = STAR_NAMES[name_index];
         let population = match id {
@@ -1212,6 +1214,36 @@ fn generate_galaxy(seed: u64) -> (Vec<StarSystem>, MapGraph) {
 
     for edge in generated.graph.edges().values() {
         graph.add_edge(edge.clone()).expect("generated hyperlane IDs are unique");
+    }
+
+    // Add optional long-range lanes from the seeded terrain profile. The grid
+    // guarantees connectivity; these extra links make each galaxy's route
+    // topology a little less regular without sacrificing reproducibility.
+    let candidate_links = [
+        (1_u32, 6_u32), (2, 5), (2, 7), (3, 8), (4, 9),
+        (5, 10), (6, 11), (7, 12), (1, 8), (4, 7),
+    ];
+    let mut next_edge_id = generated.graph.edges().keys()
+        .map(|edge_id| edge_id.0)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    for (index, (from, to)) in candidate_links.into_iter().enumerate() {
+        let from_terrain = u64::from(*generated.terrain_by_node.get(&moltke_core::NodeId(from)).expect("source terrain"));
+        let to_terrain = u64::from(*generated.terrain_by_node.get(&moltke_core::NodeId(to)).expect("target terrain"));
+        if (from_terrain + to_terrain + seed + index as u64).is_multiple_of(3) {
+            for (source, target) in [(from, to), (to, from)] {
+                let target_terrain = *generated.terrain_by_node.get(&moltke_core::NodeId(target)).expect("target terrain");
+                graph.add_edge(moltke_core::MapEdge {
+                    id: moltke_core::EdgeId(next_edge_id),
+                    from: moltke_core::NodeId(source),
+                    to: moltke_core::NodeId(target),
+                    base_cost: u32::from(target_terrain) + 1,
+                    tags: BTreeSet::from(["generated_route".to_owned(), "long_range_lane".to_owned()]),
+                }).expect("unique optional hyperlane");
+                next_edge_id = next_edge_id.checked_add(1).expect("bounded optional lane count");
+            }
+        }
     }
     (systems, graph)
 }
@@ -1514,7 +1546,7 @@ mod tests {
     fn sample_campaign_has_connected_system_graph_and_empire_ownership() {
         let game = Game::new();
         assert_eq!(game.campaign.simulation().state().map_graph().nodes().len(), 12);
-        assert_eq!(game.campaign.simulation().state().map_graph().edges().len(), 34);
+        assert!(game.campaign.simulation().state().map_graph().edges().len() >= 34);\n        assert_eq!(game.campaign.simulation().state().map_graph().edges().len() % 2, 0);
         assert_eq!(game.empire_system_count(), 2);
         assert!(game.can_colonize(2));
     }
