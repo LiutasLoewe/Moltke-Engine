@@ -1546,7 +1546,8 @@ mod tests {
     fn sample_campaign_has_connected_system_graph_and_empire_ownership() {
         let game = Game::new();
         assert_eq!(game.campaign.simulation().state().map_graph().nodes().len(), 12);
-        assert!(game.campaign.simulation().state().map_graph().edges().len() >= 34);\n        assert_eq!(game.campaign.simulation().state().map_graph().edges().len() % 2, 0);
+        assert!(game.campaign.simulation().state().map_graph().edges().len() >= 34);
+        assert_eq!(game.campaign.simulation().state().map_graph().edges().len() % 2, 0);
         assert_eq!(game.empire_system_count(), 2);
         assert!(game.can_colonize(2));
     }
