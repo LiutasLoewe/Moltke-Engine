@@ -467,6 +467,14 @@ impl Game {
             Ok(json) => match Campaign::from_save_json(&json) {
                 Ok(campaign) => {
                     self.campaign = campaign;
+                    self.sequence = self.campaign.simulation().queued_commands()
+                        .iter()
+                        .filter(|command| command.player_id == PLAYER)
+                        .map(|command| command.sequence)
+                        .max()
+                        .unwrap_or(99)
+                        .saturating_add(1)
+                        .max(100);
                     self.research_progress.clear();
                     self.mission_progress = 0;
                     self.refresh_hash();
