@@ -580,6 +580,12 @@ impl Game {
                     self.clock = FixedStepClock::new(speed).expect("positive speed");
                     self.clock.set_paused(paused);
                 }
+                if ui.button("Save").on_hover_text("Save campaign state to JSON").clicked() {
+                    self.save_campaign();
+                }
+                if ui.button("Load").on_hover_text("Load campaign state from JSON").clicked() {
+                    self.load_campaign();
+                }
                 ui.add_space(8.0);
             });
         });
@@ -899,10 +905,10 @@ impl Game {
             }
         });
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label("Save path");
-            ui.text_edit_singleline(&mut self.save_path.clone());
-            ui.label(egui::RichText::new("Use the top toolbar to save or load.").size(10.0).color(Color32::GRAY));
+        ui.group(|ui| {
+            ui.heading("Campaign persistence");
+            ui.label(format!("Save file: {}", self.save_path));
+            ui.label("Use Save / Load in the top command deck. Campaign JSON includes the authoritative core state and optional gameplay modules.");
         });
     }
 
