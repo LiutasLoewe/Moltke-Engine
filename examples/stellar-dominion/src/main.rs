@@ -1,15 +1,63 @@
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
+use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
 use moltke_core::{
-    CommandAction, CountryId, CountryTag, EdgeId, FixedStepClock, MapEdge, MapGraph, MapNode,
-    PlayerId, Position3, ProvinceId, QueuedCommand, Simulation, Tick,
+    CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EdgeId, EntityId,
+    EventId, Fixed, FixedStepClock, MapEdge, MapGraph, MapNode, PlayerId, Position3, ProvinceId,
+    QueuedCommand, Simulation, StatId, Tick, TriggerExpr,
 };
+use moltke_events::{EventCatalog, EventDefinition, EventEngine, EventOption};
+use moltke_gameplay::{
+    Campaign, GameplayModule, GameplayState, Mission, PopulationGroup, ProductionRule,
+    ResourceId, Technology, Treaty, UnitStack, UnitStackId,
+};
+use moltke_presentation::{MapModeDefinition, MapModeId, MapRenderSnapshot, NodeStyle};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-const PLAYER: CountryId = CountryId(1);
-const TICKS_PER_MONTH: u64 = 10;
+const PLAYER: PlayerId = PlayerId(1);
+const EMPIRE_ID: CountryId = CountryId(1);
+const RIVAL_ID: CountryId = CountryId(2);
+const EMPIRE_ENTITY: EntityId = EntityId(100);
+const RIVAL_ENTITY: EntityId = EntityId(200);
+const SCOUT_ID: UnitStackId = UnitStackId(1);
+const TICKS_PER_MONTH: u64 = 30;
+const SAVE_FILE: &str = "stellar-dominion-save.json";
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Screen {
+    Galaxy,
+    Empire,
+    Research,
+    Diplomacy,
+    EngineLab,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GalaxyMode {
+    Political,
+    Resources,
+    Exploration,
+}
+
+impl GalaxyMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Political => "Political",
+            Self::Resources => "Resources",
+            Self::Exploration => "Exploration",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Political => "political",
+            Self::Resources => "resources",
+            Self::Exploration => "exploration",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct StarSystem {
     id: u32,
     name: &'static str,
@@ -17,119 +65,884 @@ struct StarSystem {
     y: i64,
     energy: i64,
     minerals: i64,
-    research: i64,
+    science: i64,
+    population: u64,
+    description: &'static str,
 }
 
 struct Game {
-    sim: Simulation,
+    campaign: Campaign,
+    event_engine: EventEngine,
+    event_catalog: EventCatalog,
     clock: FixedStepClock,
     last_frame: Instant,
     systems: Vec<StarSystem>,
-    resources: [i64; 3],
-    month: u64,
-    selected: u32,
-    researched: BTreeSet<&'static str>,
-    research_progress: i64,
-    message: String,
+    selected_system: u32,
+    screen: Screen,
+    galaxy_mode: GalaxyMode,
+    resource_ids: [ResourceId; 4],
+    research_progress: BTreeMap<String, u64>,
+    mission_progress: u64,
+    mission_completed: bool,
     sequence: u64,
+    save_path: String,
+    message: String,
+    last_hash: String,
 }
 
 impl Game {
     fn new() -> Self {
         let systems = vec![
-            StarSystem { id: 1, name: "Sol", x: 130, y: 180, energy: 2, minerals: 2, research: 1 },
-            StarSystem { id: 2, name: "Kepler", x: 360, y: 100, energy: 3, minerals: 1, research: 2 },
-            StarSystem { id: 3, name: "Vega", x: 570, y: 210, energy: 1, minerals: 4, research: 1 },
-            StarSystem { id: 4, name: "Epsilon Eridani", x: 390, y: 390, energy: 2, minerals: 2, research: 3 },
-            StarSystem { id: 5, name: "Sirius", x: 150, y: 440, energy: 4, minerals: 1, research: 1 },
-            StarSystem { id: 6, name: "Tau Ceti", x: 700, y: 440, energy: 2, minerals: 3, research: 2 },
-            StarSystem { id: 7, name: "未知-7", x: 770, y: 170, energy: 3, minerals: 3, research: 3 },
+            StarSystem { id: 1, name: "SOL", x: 120, y: 330, energy: 5, minerals: 4, science: 2, population: 8_400, description: "The cradle of humanity. A dense inner system with established orbital industry." },
+            StarSystem { id: 2, name: "KEPLER", x: 350, y: 180, energy: 4, minerals: 3, science: 5, population: 0, description: "A promising frontier system. Long-range scans show rich deposits and unusual signals." },
+            StarSystem { id: 3, name: "VEGA", x: 610, y: 210, energy: 3, minerals: 7, science: 2, population: 5_200, description: "A well-defended system claimed by the Helios Compact." },
+            StarSystem { id: 4, name: "EPSILON ERIDANI", x: 390, y: 470, energy: 3, minerals: 4, science: 6, population: 0, description: "A quiet yellow star surrounded by a dense asteroid belt and several research opportunities." },
+            StarSystem { id: 5, name: "SIRIUS", x: 130, y: 600, energy: 7, minerals: 2, science: 3, population: 2_100, description: "A young colony supporting the frontier with energy and ship components." },
+            StarSystem { id: 6, name: "TAU CETI", x: 770, y: 470, energy: 4, minerals: 6, science: 3, population: 3_800, description: "A Helios Compact industrial hub at the edge of charted space." },
+            StarSystem { id: 7, name: "NYX", x: 830, y: 120, energy: 3, minerals: 3, science: 8, population: 0, description: "An unclaimed system. Deep-space instruments have detected a repeating signal." },
+            StarSystem { id: 8, name: "PROCYON", x: 580, y: 650, energy: 6, minerals: 5, science: 4, population: 0, description: "An isolated system with a potentially valuable network of mineral-rich moons." },
         ];
-        let mut graph = MapGraph::default();
-        for s in &systems {
-            graph.add_node(MapNode {
-                id: moltke_core::NodeId(s.id),
-                key: s.name.to_owned(),
-                position: Some(Position3 { x: s.x, y: s.y, z: 0 }),
-                tags: BTreeSet::new(),
-            }).expect("unique star system");
+
+        let graph = build_galaxy(&systems);
+        let mut simulation = Simulation::new(0x51_7E_11_A2);
+        *simulation.state_mut().map_graph_mut() = graph;
+        simulation.set_calendar_config(CalendarConfig {
+            epoch_tick: Tick(1),
+            start_year: 2200,
+            start_month: 1,
+            start_day: 1,
+            start_hour: 0,
+            ticks_per_hour: 1,
+            hours_per_day: 24,
+            days_per_month: vec![30; 12],
+        }).expect("valid campaign calendar");
+
+        let insight_stat = StatId::new("anomaly_insight").expect("valid stat ID");
+        simulation.state_mut().set_base_stat(EMPIRE_ENTITY, insight_stat, Fixed::ZERO);
+
+        let mut initial_commands = Vec::new();
+        let mut sequence = 0_u64;
+        let mut push = |action| {
+            initial_commands.push(QueuedCommand::new(Tick(1), PlayerId(0), sequence, action));
+            sequence += 1;
+        };
+        push(CommandAction::AddCountry {
+            country_id: EMPIRE_ID,
+            tag: CountryTag::new("HUM").expect("valid player tag"),
+        });
+        push(CommandAction::AddCountry {
+            country_id: RIVAL_ID,
+            tag: CountryTag::new("HLC").expect("valid rival tag"),
+        });
+        for system in &systems {
+            let owner = match system.id {
+                1 | 5 => Some(EMPIRE_ID),
+                3 | 6 => Some(RIVAL_ID),
+                _ => None,
+            };
+            push(CommandAction::AddProvince {
+                province_id: ProvinceId(system.id),
+                owner,
+            });
         }
-        let lanes = [(1,1,2),(2,2,3),(3,2,4),(4,1,5),(5,4,5),(6,3,6),(7,3,7),(8,4,6)];
-        for (id, from, to) in lanes {
-            graph.add_edge(MapEdge { id: EdgeId(id), from: moltke_core::NodeId(from), to: moltke_core::NodeId(to), base_cost: 1, tags: BTreeSet::new() }).expect("unique hyperlane");
-            graph.add_edge(MapEdge { id: EdgeId(id + 100), from: moltke_core::NodeId(to), to: moltke_core::NodeId(from), base_cost: 1, tags: BTreeSet::new() }).expect("unique reverse hyperlane");
+        for (entity, tag, name) in [
+            (EMPIRE_ENTITY, "empire", "United Terran Republic"),
+            (RIVAL_ENTITY, "empire", "Helios Compact"),
+        ] {
+            push(CommandAction::CreateEntity { entity_id: entity });
+            push(CommandAction::AddEntityTag { entity_id: entity, tag: tag.to_owned() });
+            push(CommandAction::SetComponentField {
+                entity_id: entity,
+                component: "identity".to_owned(),
+                field: "name".to_owned(),
+                value: ComponentValue::Text(name.to_owned()),
+            });
+            push(CommandAction::SetComponentField {
+                entity_id: entity,
+                component: "government".to_owned(),
+                field: "is_ai_controlled".to_owned(),
+                value: ComponentValue::Boolean(entity == RIVAL_ENTITY),
+            });
         }
-        let mut sim = Simulation::new(0x51_7E_11_A2);
-        *sim.state_mut().map_graph_mut() = graph;
-        let commands = vec![
-            QueuedCommand::new(Tick(1), PlayerId(0), 0, CommandAction::AddCountry { country_id: PLAYER, tag: CountryTag::new("HUM").expect("tag") }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 1, CommandAction::AddProvince { province_id: ProvinceId(1), owner: Some(PLAYER) }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 2, CommandAction::AddProvince { province_id: ProvinceId(2), owner: None }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 3, CommandAction::AddProvince { province_id: ProvinceId(3), owner: None }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 4, CommandAction::AddProvince { province_id: ProvinceId(4), owner: None }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 5, CommandAction::AddProvince { province_id: ProvinceId(5), owner: None }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 6, CommandAction::AddProvince { province_id: ProvinceId(6), owner: None }),
-            QueuedCommand::new(Tick(1), PlayerId(0), 7, CommandAction::AddProvince { province_id: ProvinceId(7), owner: None }),
-        ];
-        sim.schedule_commands(commands).expect("initial setup");
-        sim.step().expect("initial tick");
-        Self {
-            sim, clock: FixedStepClock::new(2).expect("positive speed"), last_frame: Instant::now(),
-            systems, resources: [30, 30, 0], month: 1, selected: 1,
-            researched: BTreeSet::new(), research_progress: 0,
-            message: "Welcome, Commander. Explore the nearby stars and build your first colony.".into(),
-            sequence: 8,
+        simulation.schedule_commands(initial_commands).expect("valid initial commands");
+        simulation.step().expect("initial campaign tick");
+
+        let energy = ResourceId::new("energy").expect("resource ID");
+        let minerals = ResourceId::new("minerals").expect("resource ID");
+        let food = ResourceId::new("food").expect("resource ID");
+        let alloys = ResourceId::new("alloys").expect("resource ID");
+        let mut gameplay = GameplayState::default();
+        for module in [
+            GameplayModule::Economy,
+            GameplayModule::Population,
+            GameplayModule::Research,
+            GameplayModule::Diplomacy,
+            GameplayModule::Military,
+            GameplayModule::Missions,
+        ] {
+            gameplay.enable(module);
         }
+
+        gameplay.economy.set_stock(EMPIRE_ENTITY, energy.clone(), 150).expect("initial energy");
+        gameplay.economy.set_stock(EMPIRE_ENTITY, minerals.clone(), 100).expect("initial minerals");
+        gameplay.economy.set_stock(EMPIRE_ENTITY, food.clone(), 120).expect("initial food");
+        gameplay.economy.set_stock(EMPIRE_ENTITY, alloys.clone(), 18).expect("initial alloys");
+        gameplay.economy.add_production_rule(ProductionRule {
+            id: 1,
+            owner: EMPIRE_ENTITY,
+            max_cycles_per_tick: 1,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([
+                (energy.clone(), 5),
+                (minerals.clone(), 4),
+                (food.clone(), 10),
+            ]),
+        }).expect("valid resource production rule");
+        gameplay.economy.add_production_rule(ProductionRule {
+            id: 2,
+            owner: EMPIRE_ENTITY,
+            max_cycles_per_tick: 1,
+            inputs: BTreeMap::from([(energy.clone(), 3), (minerals.clone(), 2)]),
+            outputs: BTreeMap::from([(alloys.clone(), 1)]),
+        }).expect("valid alloy production rule");
+        gameplay.economy.add_population(PopulationGroup {
+            id: EntityId(101),
+            inventory_owner: EMPIRE_ENTITY,
+            location: moltke_core::NodeId(1),
+            size: 8_400,
+            needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
+            ideology_bp: BTreeMap::from([("materialist".to_owned(), 5_500), ("scientist".to_owned(), 4_500)]),
+        }).expect("valid population group");
+
+        gameplay.research.add_technology(Technology {
+            id: "stellar_cartography".to_owned(),
+            owner: EMPIRE_ENTITY,
+            prerequisites: BTreeSet::new(),
+            progress: 0,
+            required_progress: 60,
+        }).expect("valid starter technology");
+        gameplay.research.add_technology(Technology {
+            id: "quantum_drives".to_owned(),
+            owner: EMPIRE_ENTITY,
+            prerequisites: BTreeSet::from(["stellar_cartography".to_owned()]),
+            progress: 0,
+            required_progress: 100,
+        }).expect("valid advanced technology");
+        gameplay.research.set_research_points(EMPIRE_ENTITY, 2);
+
+        gameplay.missions.add_mission(Mission {
+            id: "survey_the_frontier".to_owned(),
+            owner: EMPIRE_ENTITY,
+            progress: 0,
+            required_progress: 50,
+            expires_at: None,
+        }).expect("valid exploration mission");
+        gameplay.missions.set_progress_per_tick(EMPIRE_ENTITY, 1);
+
+        gameplay.diplomacy.set_relation(EMPIRE_ENTITY, RIVAL_ENTITY, 2_500).expect("valid relations");
+        gameplay.diplomacy.add_treaty(Treaty {
+            id: 1,
+            kind: "research_pact".to_owned(),
+            parties: BTreeSet::from([EMPIRE_ENTITY, RIVAL_ENTITY]),
+            signed_at: Tick(1),
+            expires_at: Some(Tick(300)),
+        }).expect("valid research pact");
+
+        gameplay.military.add_stack(UnitStack {
+            id: SCOUT_ID,
+            owner: EMPIRE_ENTITY,
+            location: moltke_core::NodeId(1),
+            strength: 8,
+            supply: 40,
+            movement_per_tick: 1,
+        }, simulation.state().map_graph()).expect("valid science ship");
+
+        let campaign = Campaign::new(simulation, gameplay);
+        let mut event_catalog = EventCatalog::default();
+        let event_stat = StatId::new("anomaly_insight").expect("valid stat ID");
+        event_catalog.insert(EventDefinition {
+            id: EventId::new("the_nyx_signal").expect("valid event ID"),
+            recipient: PLAYER,
+            trigger: TriggerExpr::TickAtLeast(Tick(18)),
+            once: true,
+            cooldown_ticks: None,
+            mean_time_to_happen_ticks: None,
+            options: vec![
+                EventOption {
+                    id: "decode".to_owned(),
+                    localization_key: "event.nyx_signal.decode".to_owned(),
+                    effects: vec![CommandAction::SetStat {
+                        entity: EMPIRE_ENTITY,
+                        stat: event_stat.clone(),
+                        value: Fixed::from_raw(30_000),
+                    }],
+                },
+                EventOption {
+                    id: "quarantine".to_owned(),
+                    localization_key: "event.nyx_signal.quarantine".to_owned(),
+                    effects: vec![CommandAction::SetStat {
+                        entity: EMPIRE_ENTITY,
+                        stat: event_stat,
+                        value: Fixed::from_raw(5_000),
+                    }],
+                },
+            ],
+        }).expect("valid event catalog");
+
+        let mut game = Self {
+            campaign,
+            event_engine: EventEngine,
+            event_catalog,
+            clock: FixedStepClock::new(2).expect("positive tick rate"),
+            last_frame: Instant::now(),
+            systems,
+            selected_system: 2,
+            screen: Screen::Galaxy,
+            galaxy_mode: GalaxyMode::Political,
+            resource_ids: [energy, minerals, food, alloys],
+            research_progress: BTreeMap::new(),
+            mission_progress: 0,
+            mission_completed: false,
+            sequence: 100,
+            save_path: SAVE_FILE.to_owned(),
+            message: "Welcome, Commander. The frontier is open. Survey the Nyx signal and secure the Kepler corridor.".to_owned(),
+            last_hash: String::new(),
+        };
+        game.refresh_hash();
+        game
     }
 
-    fn owner(&self, id: u32) -> bool {
-        self.sim.state().provinces().get(&ProvinceId(id)).and_then(|p| p.owner) == Some(PLAYER)
+    fn resource_stock(&self, index: usize) -> i64 {
+        self.campaign.gameplay().economy.stock(EMPIRE_ENTITY, &self.resource_ids[index])
     }
 
-    fn queue(&mut self, action: CommandAction) -> bool {
-        let tick = Tick(self.sim.state().tick().0 + 1);
-        let cmd = QueuedCommand::new(tick, PlayerId(0), self.sequence, action);
-        match self.sim.schedule_command(cmd) {
-            Ok(()) => { self.sequence += 1; true }
-            Err(e) => { self.message = format!("Command rejected: {e:?}"); false }
+    fn owner(&self, system_id: u32) -> Option<CountryId> {
+        self.campaign.simulation().state().province(ProvinceId(system_id)).and_then(|province| province.owner)
+    }
+
+    fn system(&self, id: u32) -> &StarSystem {
+        self.systems.iter().find(|system| system.id == id).expect("system IDs are contiguous and complete")
+    }
+
+    fn selected_system(&self) -> &StarSystem {
+        self.system(self.selected_system)
+    }
+
+    fn empire_system_count(&self) -> usize {
+        self.systems.iter().filter(|system| self.owner(system.id) == Some(EMPIRE_ID)).count()
+    }
+
+    fn can_colonize(&self, system_id: u32) -> bool {
+        if self.owner(system_id).is_some() || self.resource_stock(0) < 10 || self.resource_stock(1) < 15 {
+            return false;
         }
+        let graph = self.campaign.simulation().state().map_graph();
+        graph.edges().values().any(|edge| {
+            edge.to.0 == system_id && self.owner(edge.from.0) == Some(EMPIRE_ID)
+        })
     }
 
-    fn colonize(&mut self) {
-        let id = self.selected;
-        if self.owner(id) { self.message = "This system is already part of your empire.".into(); return; }
-        let connected = self.systems.iter().any(|s| self.owner(s.id) && self.adjacent(s.id, id));
-        if !connected { self.message = "No explored hyperlane connection to this system.".into(); return; }
-        if self.resources[1] < 15 || self.resources[0] < 10 {
-            self.message = "Colonization requires 10 energy and 15 minerals.".into(); return;
+    fn colonize_selected(&mut self) {
+        let target = self.selected_system;
+        if !self.can_colonize(target) {
+            self.message = "Colonization unavailable: choose an unclaimed neighboring system and check your reserves.".to_owned();
+            return;
         }
-        if self.queue(CommandAction::TransferProvince { province_id: ProvinceId(id), new_owner: Some(PLAYER) }) {
-            self.resources[0] -= 10;
-            self.resources[1] -= 15;
-            self.message = format!("Colony ship dispatched to {}. System secured.", self.systems[(id-1) as usize].name);
-        }
-    }
-
-    fn adjacent(&self, a: u32, b: u32) -> bool {
-        let pairs = [(1,2),(2,3),(2,4),(1,5),(4,5),(3,6),(3,7),(4,6)];
-        pairs.iter().any(|&(x,y)| (x==a && y==b) || (x==b && y==a))
-    }
-
-    fn advance(&mut self) {
-        if let Err(e) = self.sim.step() { self.message = format!("Simulation error: {e:?}"); return; }
-        if self.sim.state().tick().0 % TICKS_PER_MONTH == 0 {
-            self.month += 1;
-            let mut income = [0; 3];
-            for s in &self.systems {
-                if self.owner(s.id) { income[0] += s.energy; income[1] += s.minerals; income[2] += s.research; }
+        let current_tick = self.campaign.simulation().state().tick().0;
+        let Some(next_tick) = current_tick.checked_add(1) else {
+            self.message = "The simulation tick counter reached its limit.".to_owned();
+            return;
+        };
+        let command = QueuedCommand::new(
+            Tick(next_tick),
+            PLAYER,
+            self.sequence,
+            CommandAction::TransferProvince { province_id: ProvinceId(target), new_owner: Some(EMPIRE_ID) },
+        );
+        match self.campaign.simulation_mut().schedule_command(command) {
+            Ok(()) => {
+                self.sequence += 1;
+                let energy = self.resource_stock(0) - 10;
+                let minerals = self.resource_stock(1) - 15;
+                let economy = &mut self.campaign.gameplay_mut().economy;
+                economy.set_stock(EMPIRE_ENTITY, self.resource_ids[0].clone(), energy).expect("non-negative energy");
+                economy.set_stock(EMPIRE_ENTITY, self.resource_ids[1].clone(), minerals).expect("non-negative minerals");
+                self.message = format!("Colony charter approved for {}. Ownership changes on the next simulation tick.", self.system(target).name);
             }
-            for i in 0..3 { self.resources[i] += income[i]; }
-            self.research_progress += income[2];
-            if self.research_progress >= 30 && !self.researched.contains("Advanced Alloys") {
-                self.research_progress -= 30;
-                self.researched.insert("Advanced Alloys");
-                self.message = "Research completed: Advanced Alloys. Fleet construction is now more efficient.".into();
+            Err(error) => self.message = format!("Command rejected by Moltke: {error:?}"),
+        }
+    }
+
+    fn send_scout(&mut self) {
+        let target = self.selected_system;
+        let graph = self.campaign.simulation().state().map_graph().clone();
+        let Some(stack) = self.campaign.gameplay().military.stacks().get(&SCOUT_ID) else {
+            self.message = "Science ship not found in the military state.".to_owned();
+            return;
+        };
+        if stack.location.0 == target {
+            self.message = "The science ship is already in this system.".to_owned();
+            return;
+        }
+        let Some(path) = graph.shortest_path(stack.location, moltke_core::NodeId(target), &BTreeMap::new()).ok().flatten() else {
+            self.message = "No valid hyperlane route reaches this system.".to_owned();
+            return;
+        };
+        let route_length = path.edges.len();
+        match self.campaign.gameplay_mut().military.order_movement(SCOUT_ID, path, &graph) {
+            Ok(()) => self.message = format!("Science ship route plotted: {route_length} hyperlane(s) to {}. Movement resolves on campaign ticks.", self.system(target).name),
+            Err(error) => self.message = format!("Route order rejected: {error:?}"),
+        }
+    }
+
+    fn advance_tick(&mut self) {
+        match self.campaign.advance_tick(&self.event_engine, &self.event_catalog, &BTreeMap::new()) {
+            Ok(report) => {
+                for result in report.gameplay.research {
+                    self.research_progress.insert(result.technology_id.clone(), result.progress);
+                    if result.completed {
+                        self.message = format!("Research completed: {}.", result.technology_id.replace('_', " "));
+                    }
+                }
+                for result in report.gameplay.missions {
+                    if result.mission_id == "survey_the_frontier" {
+                        self.mission_progress = result.progress;
+                        self.mission_completed = result.completed;
+                    }
+                }
+                if !report.gameplay.movement.is_empty() {
+                    let location = report.gameplay.movement.last().expect("non-empty movement").location.0;
+                    self.message = format!("Science ship arrived at {}.", self.system(location).name);
+                }
+                if !report.event_commands.is_empty() {
+                    self.message = "An unknown signal has entered the event queue. Review the anomaly briefing.".to_owned();
+                }
             }
+            Err(error) => self.message = format!("Campaign tick failed: {error:?}"),
+        }
+        self.refresh_hash();
+    }
+
+    fn choose_event(&mut self, option_id: &str) {
+        let pending = self.campaign.simulation().state().event_runtime().pending().values().next().cloned();
+        let Some(pending) = pending else { return; };
+        match self.event_engine.choose(
+            self.campaign.simulation_mut(),
+            &self.event_catalog,
+            pending.instance_id,
+            PLAYER,
+            option_id,
+            self.sequence,
+        ) {
+            Ok(commands) => {
+                self.sequence = self.sequence.saturating_add(commands.len() as u64);
+                self.message = if option_id == "decode" {
+                    "The signal is decoded. Its data has been committed to the empire's research archive.".to_owned()
+                } else {
+                    "The signal is quarantined. The science division will proceed cautiously.".to_owned()
+                };
+            }
+            Err(error) => self.message = format!("Event choice rejected: {error:?}"),
+        }
+    }
+
+    fn save_campaign(&mut self) {
+        match self.campaign.to_save_json() {
+            Ok(json) => match std::fs::write(&self.save_path, json) {
+                Ok(()) => self.message = format!("Campaign saved to {}.", self.save_path),
+                Err(error) => self.message = format!("Save failed: {error}"),
+            },
+            Err(error) => self.message = format!("Campaign serialization failed: {error:?}"),
+        }
+    }
+
+    fn load_campaign(&mut self) {
+        match std::fs::read_to_string(&self.save_path) {
+            Ok(json) => match Campaign::from_save_json(&json) {
+                Ok(campaign) => {
+                    self.campaign = campaign;
+                    self.research_progress.clear();
+                    self.mission_progress = 0;
+                    self.refresh_hash();
+                    self.message = format!("Campaign loaded from {}.", self.save_path);
+                }
+                Err(error) => self.message = format!("Invalid campaign save: {error:?}"),
+            },
+            Err(error) => self.message = format!("Could not read save file: {error}"),
+        }
+    }
+
+    fn refresh_hash(&mut self) {
+        self.last_hash = self.campaign.simulation().canonical_state_hash()
+            .map(|hash| hash.to_string())
+            .unwrap_or_else(|_| "unavailable".to_owned());
+    }
+
+    fn ai_recommendation(&self) -> Option<(String, i64)> {
+        let candidates: Vec<_> = self.systems.iter()
+            .filter(|system| self.can_colonize(system.id))
+            .map(|system| UtilityCandidate {
+                actor_id: EMPIRE_ENTITY,
+                action_id: format!("colonize_{}", system.id),
+                base_score: Fixed::ZERO,
+                features: BTreeMap::from([
+                    ("energy".to_owned(), Fixed::from_raw(system.energy * 10_000)),
+                    ("minerals".to_owned(), Fixed::from_raw(system.minerals * 10_000)),
+                    ("science".to_owned(), Fixed::from_raw(system.science * 10_000)),
+                ]),
+                command: CommandAction::TransferProvince {
+                    province_id: ProvinceId(system.id),
+                    new_owner: Some(EMPIRE_ID),
+                },
+            })
+            .collect();
+        let weights = UtilityWeights {
+            by_feature: BTreeMap::from([
+                ("energy".to_owned(), Fixed::from_raw(4_000)),
+                ("minerals".to_owned(), Fixed::from_raw(5_000)),
+                ("science".to_owned(), Fixed::from_raw(7_000)),
+            ]),
+        };
+        let ranked = rank_candidates(&candidates, &weights, 2).ok()?;
+        let best = ranked.first()?;
+        let id = best.action_id.strip_prefix("colonize_")?.parse::<u32>().ok()?;
+        Some((self.system(id).name.to_owned(), best.score.raw()))
+    }
+
+    fn current_snapshot(&self) -> Option<MapRenderSnapshot> {
+        let mode = MapModeDefinition {
+            id: MapModeId::new(self.galaxy_mode.key().to_owned()).ok()?,
+            tag_priority: Vec::new(),
+            styles: BTreeMap::new(),
+            default_style: NodeStyle {
+                fill_rgba: [46, 67, 91, 255],
+                border_rgba: [150, 178, 205, 255],
+            },
+        };
+        let mut snapshot = MapRenderSnapshot::build(
+            self.campaign.simulation().state().map_graph(),
+            &mode,
+            self.campaign.simulation().state().tick(),
+        ).ok()?;
+        for node in &mut snapshot.nodes {
+            let id = node.id.0;
+            let color = match self.galaxy_mode {
+                GalaxyMode::Political => match self.owner(id) {
+                    Some(owner) if owner == EMPIRE_ID => [61, 164, 232, 255],
+                    Some(_) => [224, 112, 90, 255],
+                    None => [92, 113, 142, 255],
+                },
+                GalaxyMode::Resources => {
+                    let system = self.system(id);
+                    let value = (system.energy + system.minerals + system.science).clamp(0, 20) as u8;
+                    [35 + value * 7, 86 + value * 5, 135 + value * 4, 255]
+                }
+                GalaxyMode::Exploration => match self.owner(id) {
+                    Some(owner) if owner == EMPIRE_ID => [49, 157, 191, 255],
+                    Some(_) => [126, 91, 115, 255],
+                    None if id == 7 => [184, 145, 78, 255],
+                    None => [65, 81, 102, 255],
+                },
+            };
+            node.style.fill_rgba = color;
+            node.style.border_rgba = if id == self.selected_system { [255, 224, 141, 255] } else { [171, 192, 213, 255] };
+        }
+        Some(snapshot)
+    }
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("command_deck").exact_height(66.0).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("STELLAR DOMINION").size(19.0).strong().color(Color32::from_rgb(125, 196, 255)));
+                    ui.label(egui::RichText::new("A Moltke Engine v1 showcase").size(10.0).color(Color32::from_rgb(133, 153, 177)));
+                });
+                ui.separator();
+                let date = self.campaign.simulation().calendar_date().ok();
+                if let Some(date) = date {
+                    ui.label(egui::RichText::new(format!("{:04}.{:02}.{:02}", date.year, date.month, date.day)).strong().color(Color32::WHITE));
+                }
+                ui.separator();
+                self.resource_chip(ui, "ENERGY", self.resource_stock(0), Color32::from_rgb(246, 198, 93));
+                self.resource_chip(ui, "MINERALS", self.resource_stock(1), Color32::from_rgb(117, 190, 224));
+                self.resource_chip(ui, "FOOD", self.resource_stock(2), Color32::from_rgb(117, 202, 145));
+                self.resource_chip(ui, "ALLOYS", self.resource_stock(3), Color32::from_rgb(190, 157, 223));
+                ui.separator();
+                let mut paused = self.clock.is_paused();
+                if ui.toggle_value(&mut paused, if paused { "▶ Resume" } else { "Ⅱ Pause" }).changed() {
+                    self.clock.set_paused(paused);
+                }
+                if ui.button("＋ Tick").clicked() { self.advance_tick(); }
+                let mut speed = self.clock.tick_rate_hz();
+                if ui.add(egui::Slider::new(&mut speed, 1..=12).show_value(false).text("Speed")).changed() {
+                    let paused = self.clock.is_paused();
+                    self.clock = FixedStepClock::new(speed).expect("positive speed");
+                    self.clock.set_paused(paused);
+                }
+                ui.add_space(8.0);
+            });
+        });
+    }
+
+    fn resource_chip(&self, ui: &mut egui::Ui, name: &str, value: i64, color: Color32) {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(name).size(9.0).strong().color(color));
+            ui.label(egui::RichText::new(value.to_string()).size(15.0).strong().color(Color32::WHITE));
+        });
+        ui.add_space(7.0);
+    }
+
+    fn sidebar(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("navigation").exact_width(204.0).resizable(false).show(ctx, |ui| {
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new("COMMAND").size(10.0).strong().color(Color32::from_rgb(105, 154, 198)));
+            for (screen, label) in [
+                (Screen::Galaxy, "✦  Galaxy"),
+                (Screen::Empire, "▦  Empire"),
+                (Screen::Research, "⌬  Research"),
+                (Screen::Diplomacy, "◎  Diplomacy"),
+                (Screen::EngineLab, "⚙  Engine Lab"),
+            ] {
+                if ui.selectable_label(self.screen == screen, egui::RichText::new(label).size(14.0)).clicked() {
+                    self.screen = screen;
+                }
+            }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(egui::RichText::new("STAR CHART").size(10.0).strong().color(Color32::from_rgb(105, 154, 198)));
+            for system in self.systems.clone() {
+                let owner = self.owner(system.id);
+                let symbol = match owner {
+                    Some(owner) if owner == EMPIRE_ID => "●",
+                    Some(_) => "◆",
+                    None => "○",
+                };
+                let color = match owner {
+                    Some(owner) if owner == EMPIRE_ID => Color32::from_rgb(101, 190, 255),
+                    Some(_) => Color32::from_rgb(239, 133, 109),
+                    None => Color32::from_rgb(143, 160, 181),
+                };
+                let label = format!("{symbol}  {}", system.name);
+                if ui.selectable_label(self.selected_system == system.id, egui::RichText::new(label).color(color).size(12.0)).clicked() {
+                    self.selected_system = system.id;
+                    self.screen = Screen::Galaxy;
+                }
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.separator();
+                ui.label(egui::RichText::new("DIRECTIVES").size(10.0).strong().color(Color32::from_rgb(105, 154, 198)));
+                let progress = (self.mission_progress as f32 / 50.0).clamp(0.0, 1.0);
+                ui.label(egui::RichText::new("Survey the frontier").size(11.0));
+                ui.add(egui::ProgressBar::new(progress).text(format!("{}/50", self.mission_progress)));
+                ui.label(egui::RichText::new(format!("{} / 8 systems under your flag", self.empire_system_count())).size(10.0).color(Color32::GRAY));
+            });
+        });
+    }
+
+    fn galaxy_view(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("GALACTIC FRONTIER");
+            ui.add_space(10.0);
+            for mode in [GalaxyMode::Political, GalaxyMode::Resources, GalaxyMode::Exploration] {
+                if ui.selectable_label(self.galaxy_mode == mode, mode.label()).clicked() {
+                    self.galaxy_mode = mode;
+                }
+            }
+        });
+        ui.label(egui::RichText::new("Select a star system to inspect it, establish colonies, or chart a science-ship route.").color(Color32::from_rgb(145, 164, 189)).size(11.0));
+        ui.add_space(6.0);
+        let available = ui.available_size().max(Vec2::new(300.0, 300.0));
+        let (rect, _) = ui.allocate_exact_size(available, Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 8.0, Color32::from_rgb(5, 10, 23));
+        for index in 0..90_u32 {
+            let x = rect.left() + ((index.wrapping_mul(173).wrapping_add(29)) % 997) as f32 / 997.0 * rect.width();
+            let y = rect.top() + ((index.wrapping_mul(311).wrapping_add(71)) % 991) as f32 / 991.0 * rect.height();
+            let radius = if index % 9 == 0 { 1.8 } else { 0.9 };
+            painter.circle_filled(Pos2::new(x, y), radius, Color32::from_rgba_unmultiplied(157, 189, 225, if index % 3 == 0 { 150 } else { 75 }));
+        }
+        let Some(snapshot) = self.current_snapshot() else {
+            ui.label("The renderer-neutral map snapshot could not be built.");
+            return;
+        };
+        let positions: BTreeMap<_, _> = snapshot.nodes.iter().map(|node| {
+            (node.id, canvas_position(node.position, node.id.0, rect))
+        }).collect();
+
+        for edge in &snapshot.edges {
+            if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
+                let selected_lane = edge.from.0 == self.selected_system || edge.to.0 == self.selected_system;
+                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 5.0 } else { 2.0 }, Color32::from_rgba_unmultiplied(67, 140, 191, if selected_lane { 55 } else { 32 })));
+                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 1.8 } else { 1.0 }, if selected_lane { Color32::from_rgb(88, 183, 234) } else { Color32::from_rgb(62, 91, 124) }));
+            }
+        }
+
+        let mut clicked_system = None;
+        for node in &snapshot.nodes {
+            let Some(position) = positions.get(&node.id) else { continue; };
+            let id = node.id.0;
+            let selected = id == self.selected_system;
+            let color = Color32::from_rgba_unmultiplied(node.style.fill_rgba[0], node.style.fill_rgba[1], node.style.fill_rgba[2], node.style.fill_rgba[3]);
+            if selected {
+                painter.circle_filled(*position, 25.0, Color32::from_rgba_unmultiplied(75, 171, 239, 35));
+            }
+            painter.circle_filled(*position, if selected { 11.0 } else { 8.0 }, color);
+            painter.circle_stroke(*position, if selected { 14.0 } else { 10.0 }, Stroke::new(if selected { 2.5 } else { 1.2 }, if selected { Color32::from_rgb(255, 225, 148) } else { Color32::from_rgb(205, 224, 242) }));
+            painter.text(*position + Vec2::new(0.0, 19.0), Align2::CENTER_TOP, &node.key, egui::FontId::proportional(if selected { 12.5 } else { 10.5 }), if selected { Color32::WHITE } else { Color32::from_rgb(177, 194, 214) });
+            let hit = Rect::from_center_size(*position, Vec2::splat(34.0));
+            let response = ui.interact(hit, Id::new(("star_system", id)), Sense::click());
+            if response.clicked() { clicked_system = Some(id); }
+            response.on_hover_text(format!("{} • E {} / M {} / S {}", self.system(id).name, self.system(id).energy, self.system(id).minerals, self.system(id).science));
+        }
+        if let Some(id) = clicked_system { self.selected_system = id; }
+        painter.text(rect.left_top() + Vec2::splat(12.0), Align2::LEFT_TOP, format!("{} SYSTEMS  •  {} HYPERLANES", snapshot.nodes.len(), snapshot.edges.len() / 2), egui::FontId::proportional(10.0), Color32::from_rgb(120, 151, 185));
+    }
+
+    fn system_inspector(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::right("system_inspector").exact_width(250.0).resizable(false).show(ctx, |ui| {
+            let system = self.selected_system().clone();
+            ui.add_space(9.0);
+            ui.label(egui::RichText::new("SYSTEM INTELLIGENCE").size(10.0).strong().color(Color32::from_rgb(109, 162, 208)));
+            ui.add_space(5.0);
+            ui.heading(egui::RichText::new(system.name).size(19.0).color(Color32::WHITE));
+            let owner = match self.owner(system.id) {
+                Some(id) if id == EMPIRE_ID => "United Terran Republic",
+                Some(_) => "Helios Compact",
+                None => "Unclaimed",
+            };
+            ui.label(egui::RichText::new(owner).color(Color32::from_rgb(152, 177, 201)));
+            ui.add_space(6.0);
+            ui.label(system.description);
+            ui.separator();
+            ui.label(egui::RichText::new("LOCAL OUTPUT").size(10.0).strong().color(Color32::from_rgb(109, 162, 208)));
+            for (label, value, color) in [
+                ("Energy", system.energy, Color32::from_rgb(246, 198, 93)),
+                ("Minerals", system.minerals, Color32::from_rgb(117, 190, 224)),
+                ("Science", system.science, Color32::from_rgb(190, 157, 223)),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(format!("+{value}")).strong().color(color));
+                    });
+                });
+            }
+            ui.label(format!("Population: {}", system.population));
+            ui.separator();
+            let can_colonize = self.can_colonize(system.id);
+            if self.owner(system.id).is_none() {
+                if ui.add_enabled(can_colonize, egui::Button::new("Establish colony  •  10 E / 15 M").min_size(Vec2::new(ui.available_width(), 32.0))).clicked() {
+                    self.colonize_selected();
+                }
+                if !can_colonize {
+                    ui.label(egui::RichText::new("Requires an owned neighboring system and sufficient reserves.").size(10.0).color(Color32::GRAY));
+                }
+            } else if self.owner(system.id) == Some(EMPIRE_ID) {
+                ui.label(egui::RichText::new("✓ Under Terran administration").color(Color32::from_rgb(117, 202, 145)));
+            }
+            if ui.button("Plot science-ship route").min_size(Vec2::new(ui.available_width(), 30.0)).clicked() {
+                self.send_scout();
+            }
+            if let Some(stack) = self.campaign.gameplay().military.stacks().get(&SCOUT_ID) {
+                let location = self.system(stack.location.0).name;
+                ui.label(egui::RichText::new(format!("Science ship: {location}  •  Supply {}", stack.supply)).size(10.0).color(Color32::from_rgb(151, 176, 201)));
+            }
+            ui.separator();
+            if let Some((name, score)) = self.ai_recommendation() {
+                ui.label(egui::RichText::new("AI COLONIZATION ADVISOR").size(10.0).strong().color(Color32::from_rgb(109, 162, 208)));
+                ui.label(format!("Priority target: {name}"));
+                ui.label(egui::RichText::new(format!("Deterministic utility score: {score}")).size(10.0).color(Color32::GRAY));
+            }
+        });
+    }
+
+    fn empire_view(&self, ui: &mut egui::Ui) {
+        ui.heading("THE TERRAN REPUBLIC");
+        ui.label(egui::RichText::new("Empire administration • Economy • Population").color(Color32::from_rgb(145, 164, 189)));
+        ui.add_space(10.0);
+        ui.columns(3, |columns| {
+            stat_card(&mut columns[0], "CONTROLLED SYSTEMS", &self.empire_system_count().to_string(), "of 8 charted systems");
+            stat_card(&mut columns[1], "POPULATION", "10,500", "across two settled worlds");
+            stat_card(&mut columns[2], "SIMULATION TICK", &self.campaign.simulation().state().tick().0.to_string(), "authoritative integer time");
+        });
+        ui.add_space(12.0);
+        ui.group(|ui| {
+            ui.heading("Production network");
+            for (index, label, tint) in [
+                (0, "Energy", Color32::from_rgb(246, 198, 93)),
+                (1, "Minerals", Color32::from_rgb(117, 190, 224)),
+                (2, "Food", Color32::from_rgb(117, 202, 145)),
+                (3, "Alloys", Color32::from_rgb(190, 157, 223)),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).color(tint));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(self.resource_stock(index).to_string()).strong());
+                    });
+                });
+            }
+            ui.separator();
+            ui.label("Production rules execute in stable ID order. Population needs are consumed after production is planned.");
+        });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("Population");
+            ui.label("Core entity components represent empire identity and government metadata.");
+            ui.label("The gameplay population module tracks a separate population group with food needs and ideology shares.");
+            ui.label(format!("Food stock after needs: {}", self.resource_stock(2)));
+        });
+    }
+
+    fn research_view(&self, ui: &mut egui::Ui) {
+        ui.heading("SCIENCE DIRECTORATE");
+        ui.label(egui::RichText::new("Technology prerequisites and deterministic research progress").color(Color32::from_rgb(145, 164, 189)));
+        ui.add_space(12.0);
+        for (id, name, description, required) in [
+            ("stellar_cartography", "Stellar Cartography", "Improves long-range surveys and reveals routes through uncharted space.", 60_u64),
+            ("quantum_drives", "Quantum Drive Theory", "Unlocks faster strategic movement along the hyperlane network.", 100_u64),
+        ] {
+            let complete = self.campaign.gameplay().research.complete(EMPIRE_ENTITY, id);
+            let progress = self.research_progress.get(id).copied().unwrap_or(0).min(required);
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(name);
+                    if complete { ui.label(egui::RichText::new("COMPLETED").strong().color(Color32::from_rgb(117, 202, 145))); }
+                    else { ui.label(egui::RichText::new(format!("{progress}/{required} RP")).color(Color32::from_rgb(190, 157, 223))); }
+                });
+                ui.label(description);
+                ui.add(egui::ProgressBar::new(if complete { 1.0 } else { progress as f32 / required as f32 }).show_percentage());
+                if id == "quantum_drives" && !self.campaign.gameplay().research.complete(EMPIRE_ENTITY, "stellar_cartography") {
+                    ui.label(egui::RichText::new("Prerequisite: Stellar Cartography").size(10.0).color(Color32::GRAY));
+                }
+            });
+            ui.add_space(8.0);
+        }
+        ui.group(|ui| {
+            ui.heading("Research pipeline");
+            ui.label("Research points are applied by the optional gameplay research module at each campaign tick.");
+            ui.label("Completion and prerequisite checks are part of the serialized gameplay state.");
+        });
+    }
+
+    fn diplomacy_view(&self, ui: &mut egui::Ui) {
+        ui.heading("FOREIGN OFFICE");
+        ui.label(egui::RichText::new("Diplomatic relations • Treaties • Empire identity").color(Color32::from_rgb(145, 164, 189)));
+        ui.add_space(12.0);
+        ui.group(|ui| {
+            ui.heading("Helios Compact");
+            let relation = self.campaign.gameplay().diplomacy.relation(EMPIRE_ENTITY, RIVAL_ENTITY);
+            let descriptor = if relation > 5_000 { "Friendly" } else if relation > 0 { "Cautiously cooperative" } else if relation < -5_000 { "Hostile" } else { "Wary" };
+            ui.label(format!("Relations: {relation} bp  •  {descriptor}"));
+            ui.add(egui::ProgressBar::new((f32::from(relation) + 10_000.0) / 20_000.0).show_percentage());
+            ui.separator();
+            ui.label("Active agreement: Research Pact");
+            ui.label("The treaty is stored in the diplomacy module and has a deterministic expiry tick.");
+        });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("Diplomacy data model");
+            ui.label("Empires are generic core entities. Bilateral relations, treaties, wars and peace offers are kept in the optional diplomacy state.");
+            ui.label("No diplomacy is resolved from frame timing: changes advance on simulation ticks.");
+        });
+    }
+
+    fn engine_lab(&self, ui: &mut egui::Ui) {
+        ui.heading("MOLTKE ENGINE LAB");
+        ui.label(egui::RichText::new("Live diagnostics from the running campaign").color(Color32::from_rgb(145, 164, 189)));
+        ui.add_space(10.0);
+        let state = self.campaign.simulation().state();
+        let graph = state.map_graph();
+        ui.columns(2, |columns| {
+            columns[0].group(|ui| {
+                ui.heading("Authoritative simulation");
+                ui.label(format!("Tick: {}", state.tick().0));
+                ui.label(format!("Countries: {}", state.countries().len()));
+                ui.label(format!("Provinces: {}", state.provinces().len()));
+                ui.label(format!("Map nodes: {}", graph.nodes().len()));
+                ui.label(format!("Directed edges: {}", graph.edges().len()));
+                ui.label(format!("Queued commands: {}", self.campaign.simulation().queued_commands().len()));
+                ui.label(format!("Generic entities: {}", state.entities().entities().len()));
+            });
+            columns[1].group(|ui| {
+                ui.heading("Determinism");
+                ui.label("Canonical state checksum");
+                ui.label(egui::RichText::new(&self.last_hash).monospace().color(Color32::from_rgb(117, 202, 145)));
+                ui.label("Seeded RNG • ordered commands • integer ticks");
+                ui.label("Checksum is diagnostic, not cryptographic.");
+            });
+        });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("Enabled gameplay modules");
+            ui.horizontal_wrapped(|ui| {
+                for name in ["Economy", "Population", "Research", "Diplomacy", "Military", "Missions"] {
+                    ui.label(egui::RichText::new(format!("✓ {name}")).color(Color32::from_rgb(117, 202, 145)));
+                }
+            });
+            ui.label("The Campaign coordinator advances core commands, event evaluation and gameplay phases in a fixed order.");
+        });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("Engine features used by this example");
+            for feature in [
+                "MapGraph nodes, directed hyperlanes and deterministic shortest-path search",
+                "Typed commands, stable ordering, fixed-step clock and configurable calendar",
+                "Generic entities, tags and typed component fields",
+                "Campaign saves containing core simulation and gameplay state",
+                "Event catalog, trigger evaluation, pending choices and command-based effects",
+                "Economy production, population needs, research prerequisites and missions",
+                "Diplomacy relations and treaties; military stacks and movement",
+                "Renderer-neutral map snapshots and deterministic multi-worker utility scoring",
+            ] {
+                ui.label(format!("• {feature}"));
+            }
+        });
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label("Save path");
+            ui.text_edit_singleline(&mut self.save_path.clone());
+            ui.label(egui::RichText::new("Use the top toolbar to save or load.").size(10.0).color(Color32::GRAY));
+        });
+    }
+
+    fn bottom_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("status_line").exact_height(34.0).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(egui::RichText::new("MOLTKE").strong().color(Color32::from_rgb(111, 178, 224)));
+                ui.separator();
+                ui.label(egui::RichText::new(&self.message).size(11.0).color(Color32::from_rgb(183, 198, 215)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("TICK {}", self.campaign.simulation().state().tick().0)).monospace().size(10.0).color(Color32::GRAY));
+                });
+            });
+        });
+    }
+
+    fn event_window(&mut self, ctx: &egui::Context) {
+        let pending = self.campaign.simulation().state().event_runtime().pending().values().next().cloned();
+        if let Some(event) = pending {
+            egui::Window::new("UNIDENTIFIED SIGNAL  //  NYX")
+                .id(Id::new("nyx_anomaly_event"))
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(430.0)
+                .show(ctx, |ui| {
+                    ui.label(egui::RichText::new("SCIENCE DIVISION PRIORITY TRANSMISSION").size(9.0).strong().color(Color32::from_rgb(117, 190, 224)));
+                    ui.add_space(8.0);
+                    ui.heading("A signal beneath the ice");
+                    ui.label("A repeating pattern has been detected in the Nyx system. The signal appears to contain structured data, but its origin is unknown.");
+                    ui.add_space(10.0);
+                    if ui.button("Decode the transmission  •  gain anomaly insight").clicked() {
+                        self.choose_event("decode");
+                    }
+                    if ui.button("Quarantine the signal  •  proceed cautiously").clicked() {
+                        self.choose_event("quarantine");
+                    }
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(format!("Event instance {}  •  triggered at tick {}", event.instance_id.0, event.triggered_at.0)).size(9.0).color(Color32::GRAY));
+                });
         }
     }
 }
@@ -141,92 +954,120 @@ impl eframe::App for Game {
         self.last_frame = now;
         let _ = self.clock.accumulate(elapsed);
         let due = if self.clock.is_paused() { 0 } else { self.clock.take_due_ticks(8) };
-        for _ in 0..due { self.advance(); }
+        for _ in 0..due { self.advance_tick(); }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("STELLAR DOMINION");
-                ui.separator();
-                ui.label(format!("Year 2200 + {}", self.month / 12));
-                ui.separator();
-                ui.label(format!("Energy ⚡ {}", self.resources[0]));
-                ui.label(format!("Minerals ◆ {}", self.resources[1]));
-                ui.label(format!("Research ◈ {}", self.resources[2]));
-                ui.separator();
-                let mut paused = self.clock.is_paused();
-                if ui.checkbox(&mut paused, "Pause").changed() { self.clock.set_paused(paused); }
-                if ui.button("▶ Tick").clicked() { self.advance(); }
-                let mut speed = self.clock.tick_rate_hz();
-                if ui.add(egui::Slider::new(&mut speed, 1..=10).text("Speed")).changed() {
-                    let paused = self.clock.is_paused();
-                    self.clock = FixedStepClock::new(speed).expect("positive speed");
-                    self.clock.set_paused(paused);
+        self.top_bar(ctx);
+        self.sidebar(ctx);
+        self.bottom_bar(ctx);
+        if self.screen == Screen::Galaxy {
+            self.system_inspector(ctx);
+        }
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                match self.screen {
+                    Screen::Galaxy => self.galaxy_view(ui),
+                    Screen::Empire => self.empire_view(ui),
+                    Screen::Research => self.research_view(ui),
+                    Screen::Diplomacy => self.diplomacy_view(ui),
+                    Screen::EngineLab => self.engine_lab(ui),
                 }
             });
         });
-
-        egui::SidePanel::left("systems").default_width(210.0).show(ctx, |ui| {
-            ui.heading("GALACTIC DIRECTORY");
-            for s in &self.systems {
-                let label = if self.owner(s.id) { format!("● {}", s.name) } else { format!("○ {}", s.name) };
-                if ui.selectable_label(self.selected == s.id, label).clicked() { self.selected = s.id; }
-            }
-            ui.separator();
-            ui.heading("RESEARCH");
-            if self.researched.contains("Advanced Alloys") {
-                ui.label("✓ Advanced Alloys");
-            } else {
-                ui.label("Advanced Alloys");
-                ui.add(egui::ProgressBar::new((self.research_progress as f32 / 30.0).clamp(0.0,1.0)).text(format!("{}/30", self.research_progress)));
-            }
-        });
-
-        egui::SidePanel::right("details").default_width(230.0).show(ctx, |ui| {
-            let s = self.systems[(self.selected - 1) as usize].clone();
-            ui.heading("SYSTEM INTEL");
-            ui.label(egui::RichText::new(s.name).size(22.0).strong());
-            ui.label(if self.owner(s.id) { "Controlled by: Humanity" } else { "Unclaimed frontier" });
-            ui.separator();
-            ui.label(format!("Energy output: +{}", s.energy));
-            ui.label(format!("Mineral output: +{}", s.minerals));
-            ui.label(format!("Science output: +{}", s.research));
-            ui.separator();
-            if !self.owner(s.id) && ui.button("Establish colony (10⚡ 15◆)").clicked() { self.colonize(); }
-            if self.owner(s.id) { ui.label("Colony established"); }
-            ui.separator();
-            ui.label("Empire overview");
-            ui.label(format!("Systems: {}", self.systems.iter().filter(|x| self.owner(x.id)).count()));
-            ui.label(format!("Simulation tick: {}", self.sim.state().tick().0));
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("THE FRONTIER");
-            let (rect, _) = ui.allocate_exact_size(ui.available_size().max(Vec2::splat(240.0)), Sense::hover());
-            ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(7, 13, 29));
-            let pos = |s: &StarSystem| Pos2::new(rect.left()+s.x as f32/900.0*rect.width(), rect.top()+s.y as f32/550.0*rect.height());
-            let lanes = [(1,2),(2,3),(2,4),(1,5),(4,5),(3,6),(3,7),(4,6)];
-            for (a,b) in lanes {
-                let p = pos(&self.systems[(a-1) as usize]);
-                let q = pos(&self.systems[(b-1) as usize]);
-                ui.painter().line_segment([p,q], Stroke::new(1.5, Color32::from_rgb(70,91,120)));
-            }
-            for s in &self.systems {
-                let p = pos(s);
-                let owned = self.owner(s.id);
-                let color = if owned { Color32::from_rgb(65,180,255) } else { Color32::from_rgb(170,180,200) };
-                ui.painter().circle_filled(p, if self.selected==s.id { 10.0 } else { 7.0 }, color);
-                ui.painter().circle_stroke(p, 13.0, Stroke::new(if self.selected==s.id {2.5} else {1.0}, if self.selected==s.id {Color32::YELLOW} else {Color32::WHITE}));
-                ui.painter().text(p+Vec2::new(0.0,15.0), Align2::CENTER_TOP, s.name, egui::FontId::proportional(12.0), Color32::WHITE);
-                let hit = Rect::from_center_size(p, Vec2::splat(28.0));
-                if ui.interact(hit, ui.make_persistent_id(("star",s.id)), Sense::click()).clicked() { self.selected=s.id; }
-            }
-        });
-
-        egui::TopBottomPanel::bottom("message").show(ctx, |ui| { ui.label(&self.message); });
+        self.event_window(ctx);
+        if self.screen == Screen::EngineLab {
+            // The editable path is exposed in the top-level save/load actions;
+            // this page is intentionally a read-only diagnostic view.
+        }
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 }
 
+fn build_galaxy(systems: &[StarSystem]) -> MapGraph {
+    let mut graph = MapGraph::default();
+    for system in systems {
+        graph.add_node(MapNode {
+            id: moltke_core::NodeId(system.id),
+            key: system.name.to_owned(),
+            position: Some(Position3 { x: system.x, y: system.y, z: 0 }),
+            tags: BTreeSet::new(),
+        }).expect("unique system nodes");
+    }
+    let lanes = [(1, 1, 2), (2, 2, 3), (3, 2, 4), (4, 1, 5), (5, 4, 5), (6, 3, 6), (7, 3, 7), (8, 4, 6), (9, 6, 8), (10, 5, 8)];
+    for (id, from, to) in lanes {
+        graph.add_edge(MapEdge { id: EdgeId(id), from: moltke_core::NodeId(from), to: moltke_core::NodeId(to), base_cost: 1, tags: BTreeSet::new() }).expect("unique hyperlane");
+        graph.add_edge(MapEdge { id: EdgeId(id + 100), from: moltke_core::NodeId(to), to: moltke_core::NodeId(from), base_cost: 1, tags: BTreeSet::new() }).expect("unique reverse hyperlane");
+    }
+    graph
+}
+
+fn canvas_position(position: Option<Position3>, id: u32, rect: Rect) -> Pos2 {
+    let (x, y) = position.map(|value| (value.x, value.y))
+        .unwrap_or_else(|| (100 + i64::from(id % 6) * 130, 100 + i64::from(id / 6) * 130));
+    Pos2::new(
+        rect.left() + x.clamp(0, 1_000) as f32 / 1_000.0 * rect.width(),
+        rect.top() + y.clamp(0, 700) as f32 / 700.0 * rect.height(),
+    )
+}
+
+fn stat_card(ui: &mut egui::Ui, title: &str, value: &str, subtitle: &str) {
+    ui.group(|ui| {
+        ui.label(egui::RichText::new(title).size(9.0).strong().color(Color32::from_rgb(115, 167, 210)));
+        ui.label(egui::RichText::new(value).size(22.0).strong().color(Color32::WHITE));
+        ui.label(egui::RichText::new(subtitle).size(10.0).color(Color32::GRAY));
+    });
+}
+
 fn main() -> eframe::Result<()> {
-    eframe::run_native("Stellar Dominion — Moltke v1", eframe::NativeOptions::default(), Box::new(|_| Ok(Box::new(Game::new()))))
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Stellar Dominion — Moltke Engine v1")
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([1050.0, 680.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Stellar Dominion — Moltke Engine v1",
+        options,
+        Box::new(|_| Ok(Box::new(Game::new()))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_campaign_has_connected_system_graph_and_empire_ownership() {
+        let game = Game::new();
+        assert_eq!(game.campaign.simulation().state().map_graph().nodes().len(), 8);
+        assert_eq!(game.campaign.simulation().state().map_graph().edges().len(), 20);
+        assert_eq!(game.empire_system_count(), 2);
+        assert!(game.can_colonize(2));
+    }
+
+    #[test]
+    fn campaign_save_round_trip_preserves_authoritative_tick_and_gameplay() {
+        let game = Game::new();
+        let save = game.campaign.to_save_json().expect("campaign serializes");
+        let loaded = Campaign::from_save_json(&save).expect("campaign reloads");
+        assert_eq!(loaded.simulation().state().tick(), game.campaign.simulation().state().tick());
+        assert_eq!(loaded.gameplay().economy.stock(EMPIRE_ENTITY, &game.resource_ids[0]), game.resource_stock(0));
+        assert!(loaded.gameplay().research.complete(EMPIRE_ENTITY, "stellar_cartography") == false);
+    }
+
+    #[test]
+    fn event_runtime_opens_a_player_choice_after_its_trigger_tick() {
+        let mut game = Game::new();
+        for _ in 0..18 { game.advance_tick(); }
+        assert_eq!(game.campaign.simulation().state().event_runtime().pending().len(), 1);
+        game.choose_event("decode");
+        game.advance_tick();
+        assert_eq!(game.campaign.simulation().state().base_stat(EMPIRE_ENTITY, &StatId::new("anomaly_insight").expect("stat")).raw(), 30_000);
+    }
+
+    #[test]
+    fn deterministic_ai_advisor_returns_same_frontier_target() {
+        let game = Game::new();
+        assert_eq!(game.ai_recommendation(), game.ai_recommendation());
+    }
 }
