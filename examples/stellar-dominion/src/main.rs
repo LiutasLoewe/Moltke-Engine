@@ -182,7 +182,7 @@ impl eframe::App for Game {
         });
 
         egui::SidePanel::right("details").default_width(230.0).show(ctx, |ui| {
-            let s = &self.systems[(self.selected - 1) as usize];
+            let s = self.systems[(self.selected - 1) as usize].clone();
             ui.heading("SYSTEM INTEL");
             ui.label(egui::RichText::new(s.name).size(22.0).strong());
             ui.label(if self.owner(s.id) { "Controlled by: Humanity" } else { "Unclaimed frontier" });
