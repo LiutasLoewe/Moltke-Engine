@@ -12,6 +12,7 @@ members = [
     "crates/moltke-runtime",
     "crates/moltke-net",
     "crates/moltke-app",
+    "examples/stellar-dominion",
 ]
 
 [workspace.package]
