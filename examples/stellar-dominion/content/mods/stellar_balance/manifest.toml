@@ -1,4 +1,0 @@
-id = "stellar_balance"
-version = "1.0.0"
-dependencies = ["stellar_base"]
-engine_compatibility = "moltke-v1"

@@ -1,106 +1,74 @@
-# Stellar Dominion — Moltke Engine v1 Showcase
+# Stellar Dominion — Moltke Engine Example
 
-A native, original space grand-strategy / 4X vertical slice demonstrating how the Moltke Engine v1 crates compose into one campaign. The game loop covers galaxy generation, exploration, colonization, empire growth, economy, research, diplomacy, missions, fleet movement, events, logistics and a deterministic combat encounter.
+An original space grand-strategy / 4X game example built on the Moltke Engine v1 API.
 
-This is an original genre-inspired sample, not a reproduction of Stellaris assets, story, databases, saves, APIs, or mods.
+This example is inspired by the broad genre and gameplay loop of games such as Stellaris. It is not a copy of Stellaris, does not use Paradox assets or data, and does not load Stellaris saves or mods. All names, lore, maps, and future game content should be original.
 
-## Run
+## Engine baseline
 
-Requires Rust 1.88+.
+This example targets the `main.v1` engine line (Rust 1.88+, edition 2024). It deliberately lives under `examples/` and does not change workspace crates or engine APIs.
+
+The v1 engine already provides useful foundations:
+
+- deterministic ticks, seeded randomness, commands, saves, and replay checksums
+- graph-based maps and pathfinding
+- countries, provinces, ownership, and stability
+- event choices and scripted effects
+- optional economy, population, diplomacy, and military-movement modules
+- renderer-neutral map snapshots and the existing egui desktop shell
+
+## Game concept
+
+**Stellar Dominion** is a single-player, pausable space empire simulator. The galaxy is represented as a graph:
+
+| Space-game concept | Moltke v1 starting point |
+| --- | --- |
+| Star system | Map node / province |
+| Hyperlane | Directed map edge |
+| Empire | Country |
+| System control | Province owner |
+| Galaxy map | Map render snapshot |
+| Game day | Simulation tick / configured calendar |
+| Random anomaly | Event runtime and seeded random stream |
+
+## Intended playable vertical slice
+
+The first playable milestone should focus on a small, complete loop rather than attempting to reproduce every feature of a large commercial 4X game:
+
+1. Generate or load a small galaxy with named star systems and hyperlanes.
+2. Select an empire and inspect its systems.
+3. Explore an unclaimed neighboring system.
+4. Spend resources to establish a colony and claim the system.
+5. Produce basic energy, minerals, and research each game cycle.
+6. Research one of a few technologies and unlock a simple bonus.
+7. Move a fleet along hyperlanes and resolve a lightweight encounter.
+8. Present occasional anomalies as event choices.
+9. Save and reload the campaign deterministically.
+
+## Suggested follow-up milestones
+
+- **MVP:** galaxy map, empire ownership, exploration, colonization, basic resources, research, save/load.
+- **Strategy:** diplomacy, trade, factions, policies, population growth, and more event chains.
+- **Military:** fleets, ship designs, movement orders, combat resolution, and strategic objectives.
+- **Presentation:** star-system detail panel, resource bar, research and diplomacy screens, map overlays, and tooltips.
+- **Late game:** crises, federations, megastructures, and procedural galaxy scenarios.
+
+## Running the current engine shell
 
 From the repository root:
 
 ```sh
-cargo run --manifest-path examples/stellar-dominion/Cargo.toml
+cargo run -p moltke-app
 ```
 
-Validate and test the isolated example package:
+The current desktop shell is a generic map/scenario editor and simulation demonstrator. It is **not yet the finished Stellar Dominion game**: its built-in demo scenario is still the engine's generic frontier map. Use the editor to explore the existing map, ownership, tick, and scenario-save facilities.
 
-```sh
-cargo check --manifest-path examples/stellar-dominion/Cargo.toml
-cargo test --manifest-path examples/stellar-dominion/Cargo.toml
-```
+## Implementation notes
 
-The example is intentionally excluded from the engine workspace. Its path dependencies point directly at the v1 crates in this repository; it does not change the workspace's engine crate list or root lockfile.
+Keep authoritative gameplay state deterministic: use integer or fixed-point quantities, stable ordered collections, seeded randomness, and typed commands. Treat rendering as a view of simulation state. Do not let UI frame timing directly change authoritative game outcomes.
 
-## Playable features
+Before adding game-specific systems, inspect the v1 APIs in `moltke-core`, `moltke-gameplay`, `moltke-events`, `moltke-map`, and `moltke-presentation`. Prefer composing existing modules over changing engine contracts for this example.
 
-- **Procedural galaxy:** a seed-driven 4×3 starfield, generated terrain classes, system-specific energy/mineral/science yields, varied system names, terrain-weighted hyperlane costs, and optional long-range lanes. The grid generator guarantees a connected base graph; the terrain profile decides the extra routes.
-- **New Galaxy:** generate a new campaign from the next seed. The seed is stored in a generic campaign entity and restored with the campaign save.
-- **Galaxy map:** political, resource and exploration overlays; selectable systems; hyperlane visualization; system intelligence inspector.
-- **Expansion:** establish colonies in connected unclaimed systems, pay energy/minerals, and add new system-specific production rules.
-- **Economy and population:** energy, minerals, food and alloys; deterministic production rules; food needs for population groups; system-dependent research income.
-- **Research:** technology progress, prerequisites and completion.
-- **Exploration:** plot a science-ship route using graph shortest-path search; the military module advances the saved movement order on campaign ticks.
-- **Diplomacy and rival AI:** the Helios Compact is a persistent autonomous empire with its own energy, minerals, food, alloys, populations, research tree and patrol fleets. Every third simulation tick it ranks expansion, industry, research, fleet construction and diplomatic outreach with `moltke-ai::rank_candidates`, then commits its selected directive through typed core commands. Its stockpiles and AI directives live in the campaign save.
-- **Missions:** a survey-the-frontier directive with progress.
-- **Fleet command:** inspect all Terran and Helios patrol groups, compare strength and supply, and commission new Terran patrol fleets from the Empire screen.
-- **Anomaly events:** a tick-triggered event with two choices. Choice effects are queued as typed simulation commands.
-- **AI systems:** the player-facing multi-worker advisor ranks colony targets, while the rival runs a separate deterministic decision loop with utility-scored strategic priorities, persistent policy / decision metadata and independent economy and research progression.
-- **Campaign controls:** pause/resume, single-tick stepping, variable tick speed, save/load JSON, and a live canonical state checksum.
+## Status
 
-## Data and script examples
-
-The Engine Lab loads its examples from actual files in this directory:
-
-- `content/game.toml`: game manifest and enabled module list.
-- `content/mods/stellar_base/`: base package manifest and economy definitions.
-- `content/mods/stellar_balance/`: dependent balance package overriding the base economy definitions.
-- `content/systems.toml`: TOML-defined event, command, economy and research schedule.
-- `scripts/species_bootstrap.lua`: sandboxed Lua script returning typed entity commands.
-
-The content probe parses the manifests, resolves the dependency order, mounts each package directory into the virtual filesystem, reports the winning override and fingerprints the effective content tree. The Lua probe loads the script file, evaluates it in an isolated bounded VM and submits its returned commands to a disposable simulation.
-
-## Engine Lab
-
-Open **Engine Lab** and press **Run all module probes**. These isolated checks call the actual v1 APIs; they do not mutate the active campaign.
-
-| Probe | Real engine API demonstrated |
-| --- | --- |
-| Procedural galaxy | `moltke-map::generate_grid`, seeded terrain and deterministic graph generation |
-| Raster region import | `moltke-map::import_region_map`, RGB palette, adjacency graph construction |
-| Content packages | `GameManifest`, `ModManifest`, dependency resolution, `VirtualFileSystem` overlays and content fingerprinting |
-| System schedule | TOML `SystemRegistry` validation and phase/dependency ordering |
-| Lua mod command bridge | Isolated `LuaSandbox`, memory/instruction budgets and Lua-to-typed-command conversion |
-| Rust runtime | `RuntimeHost`, registered `RuntimeSystem` handlers and deterministic per-system RNG |
-| Replay verification | Core `Replay`, command recording, state checkpoints and deterministic rebuild |
-| Logistics and combat | Trade-route delivery, battle resolution and diplomacy war-score updates |
-| Lockstep coordination | Peer tick barrier and state-hash verification through `LockstepCoordinator` |
-
-The main playable campaign also uses:
-
-| Crate | Live campaign role |
-| --- | --- |
-| `moltke-core` | Authoritative world state, typed commands, ordered command queues, generic entities/components, calendar, save state and canonical checksums |
-| `moltke-map` | Seeded graph generation used for the playable galaxy |
-| `moltke-gameplay` | Economy, population, research, missions, diplomacy, science-ship movement, plus independent Engine Lab probes for logistics and combat |
-| `moltke-events` | Event catalog, trigger evaluation, pending choice and command-based effects |
-| `moltke-ai` | Parallel deterministic utility scoring for both the colony advisor and the autonomous Helios strategy planner |
-| `moltke-presentation` | Renderer-neutral map snapshots and map-mode styling |
-| `eframe / egui` | Native desktop UI, interactive galaxy, inspector and management screens |
-
-## Architecture notes
-
-The simulation is authoritative. UI controls submit typed commands for future ticks; the presentation reads world state and map snapshots. The campaign coordinator advances event evaluation, core commands and enabled gameplay modules through the fixed v1 campaign pipeline.
-
-The sample uses integer/fixed-point authoritative values, ordered maps/sets, seeded randomness, fixed simulation ticks and canonical state checksums. The checksum is a replay/desynchronization diagnostic, not a cryptographic integrity guarantee.
-
-Campaign persistence uses `Campaign::to_save_json` and `Campaign::from_save_json`. The generated galaxy seed is stored in a generic core entity component, so loading a campaign recreates the matching system names and system profiles.
-
-The Engine Lab runs small isolated examples so the content, scripting, runtime, replay and lockstep components can be demonstrated without changing the state of the player's running campaign.
-
-## Deliberate scope
-
-This is a showcase vertical slice, not a finished commercial-scale 4X game. The rival AI is a focused vertical slice rather than a full grand-strategy opponent: it does not yet run a multi-front war planner, negotiate a broad treaty catalog, design custom ships, or use a large technology tree. The sample also has no production renderer, multiplayer socket transport, or finished mod browser. The lockstep crate is a coordination primitive; the host game still needs to provide authenticated network transport.
-
-Lua scripting, content packages, the generic runtime host, replay verification, region-map import and lockstep coordination are demonstrated in the Engine Lab; they are not all wired into the main campaign tick loop.
-
-## Suggested next steps
-
-1. Load a full galaxy scenario from a TOML content package instead of the current generated sample.
-2. Expand the rival planner with strategic wars, peace offers, multi-fleet orders and configurable personalities.
-3. Add player fleet construction, logistics routes, tactical combat reports and a richer technology tree.
-4. Add Lua-authored events and empire policies loaded from a mounted mod package.
-5. Connect authenticated transport to the lockstep coordinator for an actual multiplayer host.
-
-All game-specific names, scenario data and sample content in this directory are original.
+This folder documents the game concept and a staged implementation plan. It does not claim that the full feature list above is implemented yet.

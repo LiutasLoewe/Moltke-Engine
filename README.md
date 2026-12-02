@@ -23,21 +23,6 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `Campaign::advance_tick` coordinates event evaluation, core commands, and enabled gameplay modules in a fixed phase order. Economy changes are planned before commit so arithmetic errors do not leave partial production or population consumption.
 - Renderer-neutral graph snapshots, ordered tag-driven map modes, typed UI fields, and bounded nested tooltips.
 
-## Featured example: Stellar Dominion
-
-The `Examples` branch contains **Stellar Dominion**, a native space grand-strategy showcase built against Moltke v1. It now includes seeded procedural galaxy generation, terrain/resource profiles, optional long-range hyperlanes, colonization, a system-based economy, population, research, diplomacy, missions, science-ship movement, anomaly events, AI colonization scoring, and campaign JSON saves.
-
-The **Engine Lab** runs isolated probes against additional engine components: RGB region-map import, content/mod dependency resolution and VFS overlays, TOML system schedules, the Lua command bridge, the deterministic Rust runtime host, replay verification, trade logistics, combat resolution, and lockstep peer coordination.
-
-Run it from the repository root:
-
-```sh
-cargo run --manifest-path examples/stellar-dominion/Cargo.toml
-```
-
-The example package is intentionally excluded from the workspace; it depends on the v1 crates by local path. See [the full Stellar Dominion guide](examples/stellar-dominion/README.md) for the controls, feature matrix, Engine Lab probes, and current limitations.
-
-
 ## Workspace
 
 - `moltke-core`: authoritative state, ticks, commands, graph, modifiers, events, saves, and replays.
