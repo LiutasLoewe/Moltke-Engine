@@ -944,30 +944,39 @@ impl Game {
     }
 
     fn engine_lab(&mut self, ui: &mut egui::Ui) {
+        let tick = self.campaign.simulation().state().tick().0;
+        let countries = self.campaign.simulation().state().countries().len();
+        let provinces = self.campaign.simulation().state().provinces().len();
+        let nodes = self.campaign.simulation().state().map_graph().nodes().len();
+        let edges = self.campaign.simulation().state().map_graph().edges().len();
+        let queued = self.campaign.simulation().queued_commands().len();
+        let entities = self.campaign.simulation().state().entities().entities().len();
+        let date = self.campaign.simulation().calendar_date()
+            .map(|date| format!("{:04}-{:02}-{:02}", date.year, date.month, date.day))
+            .unwrap_or_else(|_| "unavailable".to_owned());
+        let hash = self.last_hash.clone();
+
         ui.heading("MOLTKE ENGINE LAB");
         ui.label(egui::RichText::new("Live diagnostics and executable probes for the v1 engine modules").color(Color32::from_rgb(145, 164, 189)));
         ui.add_space(10.0);
-        let state = self.campaign.simulation().state();
-        let graph = state.map_graph();
         ui.columns(2, |columns| {
             columns[0].group(|ui| {
                 ui.heading("Authoritative simulation");
-                ui.label(format!("Tick: {}", state.tick().0));
-                ui.label(format!("Countries: {}", state.countries().len()));
-                ui.label(format!("Provinces / star systems: {}", state.provinces().len()));
-                ui.label(format!("Map nodes: {}", graph.nodes().len()));
-                ui.label(format!("Directed hyperlanes: {}", graph.edges().len()));
-                ui.label(format!("Queued commands: {}", self.campaign.simulation().queued_commands().len()));
-                ui.label(format!("Generic entities: {}", state.entities().entities().len()));
+                ui.label(format!("Tick: {tick}  •  Date: {date}"));
+                ui.label(format!("Countries: {countries}"));
+                ui.label(format!("Provinces / star systems: {provinces}"));
+                ui.label(format!("Map nodes: {nodes}"));
+                ui.label(format!("Directed hyperlanes: {edges}"));
+                ui.label(format!("Queued commands: {queued}"));
+                ui.label(format!("Generic entities: {entities}"));
                 ui.label(format!("Galaxy seed: {}", self.galaxy_seed));
             });
             columns[1].group(|ui| {
                 ui.heading("Determinism");
                 ui.label("Canonical state checksum");
-                ui.label(egui::RichText::new(&self.last_hash).monospace().color(Color32::from_rgb(117, 202, 145)));
+                ui.label(egui::RichText::new(hash).monospace().color(Color32::from_rgb(117, 202, 145)));
                 ui.label("Seeded RNG • ordered commands • integer ticks");
                 ui.label("Checksum is diagnostic, not cryptographic.");
-                ui.label(format!("Simulation calendar: {}", self.campaign.simulation().calendar_date().map(|date| format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)).unwrap_or_else(|_| "unavailable".to_owned())));
             });
         });
         ui.add_space(10.0);
@@ -983,12 +992,12 @@ impl Game {
         ui.add_space(10.0);
         ui.group(|ui| {
             ui.horizontal(|ui| {
-                ui.heading("Engine component showcase");
+                ui.heading("Executable engine component showcase");
                 if ui.button("Run all module probes").clicked() {
                     self.run_engine_probes();
                 }
             });
-            ui.label(egui::RichText::new("These probes run small isolated examples against real v1 crates. They do not mutate the active campaign.").size(10.0).color(Color32::GRAY));
+            ui.label(egui::RichText::new("Each probe runs against an isolated test simulation and does not mutate this live campaign.").size(10.0).color(Color32::GRAY));
             for (name, detail) in &self.engine_probe_results {
                 ui.separator();
                 ui.label(egui::RichText::new(name).strong().color(Color32::from_rgb(125, 196, 255)));
@@ -1000,18 +1009,18 @@ impl Game {
         });
         ui.add_space(10.0);
         ui.group(|ui| {
-            ui.heading("What the live game composes");
+            ui.heading("Why these engine components matter for strategy games");
             for feature in [
-                "moltke-core: commands, stable entity state, calendar, save format and canonical checksums",
-                "moltke-map: seeded grid generation and raster-to-region graph import",
-                "moltke-content: manifest validation, dependency resolution, virtual file overlays and system schedules",
-                "moltke-modding: isolated Lua VM, read-only snapshot and validated command bridge",
-                "moltke-runtime: registered Rust systems planned against one immutable snapshot",
-                "moltke-gameplay: economy, population, research, diplomacy, missions and military movement",
+                "moltke-core: authoritative world state, typed commands, calendars, saves, deterministic replays and checksums",
+                "moltke-map: reproducible procedural generation and raster-to-region graph import",
+                "moltke-content: dependency-resolved packages, virtual file overlays, localization and validated system schedules",
+                "moltke-modding: isolated Lua scripting with memory / instruction limits and a typed command bridge",
+                "moltke-runtime: registered Rust systems planned against a shared immutable snapshot",
+                "moltke-gameplay: reusable economy, population, research, diplomacy, logistics, military, combat and mission models",
                 "moltke-events: trigger-driven decisions and deterministic command effects",
                 "moltke-ai: parallel utility scoring with stable tie-breaking",
-                "moltke-presentation: renderer-neutral map snapshots and tag-driven styling",
-                "moltke-net: peer tick barriers and state-hash checks (coordination primitive; no socket transport)",
+                "moltke-presentation: renderer-neutral map snapshots and data-bound UI payloads",
+                "moltke-net: peer tick barriers and state-hash checks; transport is supplied by the host game",
             ] {
                 ui.label(egui::RichText::new(format!("• {feature}")).size(10.5));
             }
@@ -1020,7 +1029,7 @@ impl Game {
         ui.group(|ui| {
             ui.heading("Campaign persistence");
             ui.label(format!("Save file: {}", self.save_path));
-            ui.label("Use Save / Load in the top command deck. The campaign JSON includes core simulation data, generated galaxy metadata and optional gameplay state.");
+            ui.label("Use Save / Load in the top command deck. Campaign JSON includes core simulation data, generated galaxy metadata and optional gameplay state.");
         });
     }
 
@@ -1183,6 +1192,252 @@ fn generate_galaxy(seed: u64) -> (Vec<StarSystem>, MapGraph) {
         graph.add_edge(edge.clone()).expect("generated hyperlane IDs are unique");
     }
     (systems, graph)
+}
+
+
+fn probe_result(result: Result<String, String>) -> String {
+    match result {
+        Ok(detail) => format!("OK • {detail}"),
+        Err(error) => format!("FAILED • {error}"),
+    }
+}
+
+fn run_raster_import_probe() -> Result<String, String> {
+    let red = Rgb(220, 65, 65);
+    let blue = Rgb(65, 125, 220);
+    let raster = RgbRaster {
+        width: 4,
+        height: 2,
+        pixels: vec![red, red, blue, blue, red, red, blue, blue],
+    };
+    let palette = BTreeMap::from([
+        (red, RegionDefinition {
+            node: MapNode {
+                id: moltke_core::NodeId(1),
+                key: "terra".to_owned(),
+                position: None,
+                tags: BTreeSet::from(["homeworld".to_owned()]),
+            },
+            movement_cost: 2,
+        }),
+        (blue, RegionDefinition {
+            node: MapNode {
+                id: moltke_core::NodeId(2),
+                key: "frontier".to_owned(),
+                position: None,
+                tags: BTreeSet::from(["frontier".to_owned()]),
+            },
+            movement_cost: 3,
+        }),
+    ]);
+    let imported = import_region_map(&raster, &palette, None, None, 1)
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "{} raster provinces became {} graph nodes and {} directed border edges",
+        raster.pixels.len(),
+        imported.graph.nodes().len(),
+        imported.graph.edges().len(),
+    ))
+}
+
+fn run_content_probe() -> Result<String, String> {
+    let manifest = GameManifest {
+        id: "stellar_dominion".to_owned(),
+        version: "0.2.0".to_owned(),
+        base_locale: "en".to_owned(),
+        modules: vec!["economy".to_owned(), "research".to_owned(), "diplomacy".to_owned()],
+    };
+    manifest.validate().map_err(|error| format!("{error:?}"))?;
+
+    let manifests = vec![
+        ModManifest {
+            id: "stellar_base".to_owned(),
+            version: "1.0.0".to_owned(),
+            dependencies: Vec::new(),
+            engine_compatibility: Some("moltke-v1".to_owned()),
+        },
+        ModManifest {
+            id: "stellar_balance".to_owned(),
+            version: "1.0.0".to_owned(),
+            dependencies: vec!["stellar_base".to_owned()],
+            engine_compatibility: Some("moltke-v1".to_owned()),
+        },
+    ];
+    let order = resolve_mod_order(&manifests, &["stellar_balance".to_owned()])
+        .map_err(|error| format!("{error:?}"))?;
+
+    let mut vfs = VirtualFileSystem::default();
+    for package in &order {
+        let files = match package.id.as_str() {
+            "stellar_base" => vec![ContentFile {
+                path: "defines/economy.toml".to_owned(),
+                bytes: b"energy_income = 5\nmineral_income = 4\n".to_vec(),
+            }],
+            "stellar_balance" => vec![ContentFile {
+                path: "defines/economy.toml".to_owned(),
+                bytes: b"energy_income = 6\nmineral_income = 5\n".to_vec(),
+            }],
+            _ => Vec::new(),
+        };
+        vfs.mount(package.id.clone(), files)
+            .map_err(|error| format!("{error:?}"))?;
+    }
+    let schedule_toml = r#"
+[[systems]]
+id = "events.evaluate"
+phase = "events"
+enabled_by_default = true
+after = []
+
+[[systems]]
+id = "economy.monthly"
+phase = "gameplay"
+enabled_by_default = true
+after = ["events.evaluate"]
+"#;
+    let registry = SystemRegistry::from_toml("systems.toml", schedule_toml)
+        .map_err(|error| format!("{error:?}"))?;
+    let effective = vfs.read_text("defines/economy.toml")
+        .map_err(|error| format!("{error:?}"))?
+        .unwrap_or("missing");
+    let ordered_mods = order.iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
+    let scheduled = registry.schedule().iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
+    Ok(format!(
+        "manifest valid; mod order [{ordered_mods}]; {} mounted file(s), {} override(s); schedule [{scheduled}]; effective data: {}",
+        vfs.files().count(),
+        vfs.overrides().len(),
+        effective.trim().replace('\n', ", "),
+    ))
+}
+
+fn run_lua_probe() -> Result<String, String> {
+    let sandbox = LuaSandbox::new(1_048_576)
+        .map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new(0x1A_2B_3C);
+    let commands = sandbox.execute_commands(
+        "species_bootstrap.lua",
+        r#"
+return {
+    { kind = "create_entity", entity_id = 501 },
+    { kind = "add_entity_tag", entity_id = 501, tag = "scripted_species" },
+    {
+        kind = "set_component_field",
+        entity_id = 501,
+        component = "identity",
+        field = "name",
+        value_kind = "text",
+        value = "Luminari",
+    },
+}
+"#,
+        &simulation,
+        PlayerId(77),
+        10,
+        50_000,
+    ).map_err(|error| error.to_string())?;
+    let command_count = commands.len();
+    simulation.schedule_commands(commands)
+        .map_err(|error| format!("{error:?}"))?;
+    simulation.step().map_err(|error| format!("{error:?}"))?;
+    let entity = simulation.state().entities().get(EntityId(501))
+        .ok_or_else(|| "Lua-created entity was not committed".to_owned())?;
+    if !entity.tags.contains("scripted_species") {
+        return Err("Lua-created entity is missing its scripted tag".to_owned());
+    }
+    Ok(format!(
+        "sandbox returned {command_count} validated typed commands; entity 501 now has tag scripted_species",
+    ))
+}
+
+struct StarfieldRuntimeProbe;
+
+impl RuntimeSystem for StarfieldRuntimeProbe {
+    fn id(&self) -> &str {
+        "demo.starfield_probe"
+    }
+
+    fn plan(
+        &self,
+        _state: &WorldState,
+        context: &mut SystemContext,
+    ) -> Result<Vec<CommandAction>, String> {
+        let stat = StatId::new("runtime_signal")
+            .map_err(|error| format!("{error:?}"))?;
+        let sample = i64::try_from(context.rng().next_u64() % 50_001)
+            .map_err(|error| error.to_string())?;
+        Ok(vec![CommandAction::SetStat {
+            entity: EntityId(808),
+            stat,
+            value: Fixed::from_raw(sample),
+        }])
+    }
+}
+
+fn run_runtime_probe() -> Result<String, String> {
+    let schedule = r#"
+[[systems]]
+id = "demo.starfield_probe"
+phase = "gameplay"
+enabled_by_default = true
+after = []
+"#;
+    let registry = SystemRegistry::from_toml("runtime-schedule.toml", schedule)
+        .map_err(|error| format!("{error:?}"))?;
+    let handlers: Vec<Box<dyn RuntimeSystem>> = vec![Box::new(StarfieldRuntimeProbe)];
+    let host = RuntimeHost::new(&registry, None, handlers)
+        .map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new(0x8080);
+    host.step(&mut simulation)
+        .map_err(|error| error.to_string())?;
+    let stat = StatId::new("runtime_signal").map_err(|error| format!("{error:?}"))?;
+    let value = simulation.state().base_stat(EntityId(808), &stat).raw();
+    Ok(format!(
+        "scheduled Rust handler {:?} produced typed state update at tick {} (runtime_signal={value})",
+        host.schedule(),
+        simulation.state().tick().0,
+    ))
+}
+
+fn run_replay_probe() -> Result<String, String> {
+    let initial = Simulation::new(0x5EED);
+    let mut replay = Replay::new(&initial).map_err(|error| format!("{error:?}"))?;
+    let command = QueuedCommand::new(
+        Tick(1),
+        PlayerId(7),
+        3,
+        CommandAction::AddCountry {
+            country_id: CountryId(77),
+            tag: CountryTag::new("RPL").map_err(|error| error.to_string())?,
+        },
+    );
+    replay.record_command(command.clone()).map_err(|error| format!("{error:?}"))?;
+    let mut played = initial;
+    played.schedule_command(command).map_err(|error| format!("{error:?}"))?;
+    played.step().map_err(|error| format!("{error:?}"))?;
+    replay.record_checkpoint(&played).map_err(|error| format!("{error:?}"))?;
+    let encoded = replay.to_json().map_err(|error| format!("{error:?}"))?;
+    let decoded = Replay::from_json(&encoded).map_err(|error| format!("{error:?}"))?;
+    let report = decoded.verify_until(Tick(1)).map_err(|error| format!("{error:?}"))?;
+    Ok(format!("{} command(s), one checkpoint verified; final state hash {}", decoded.commands().len(), report.final_hash))
+}
+
+fn run_lockstep_probe() -> Result<String, String> {
+    let peers = [PlayerId(1), PlayerId(2)];
+    let mut coordinator = LockstepCoordinator::new(peers)
+        .map_err(|error| format!("{error:?}"))?;
+    let mut simulation = Simulation::new(0x10C5_7E9);
+    let tick = Tick(1);
+    coordinator.submit(PlayerId(1), tick, Vec::new(), Tick(0))
+        .map_err(|error| format!("{error:?}"))?;
+    coordinator.submit(PlayerId(2), tick, Vec::new(), Tick(0))
+        .map_err(|error| format!("{error:?}"))?;
+    let frame = coordinator.advance(&mut simulation)
+        .map_err(|error| format!("{error:?}"))?;
+    coordinator.verify_hash(PlayerId(1), tick, frame.state_hash)
+        .map_err(|error| format!("{error:?}"))?;
+    coordinator.verify_hash(PlayerId(2), tick, frame.state_hash)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(format!("{} peers passed the tick barrier; both hashes match at tick {}", coordinator.peers().len(), frame.tick.0))
 }
 
 fn canvas_position(position: Option<Position3>, id: u32, rect: Rect) -> Pos2 {
