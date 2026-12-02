@@ -30,7 +30,7 @@ The `Examples` branch includes **Stellar Dominion**, a native space-strategy sho
 Run it from the repository root with:
 
 ```sh
-cargo run -p stellar-dominion
+cargo run --manifest-path examples/stellar-dominion/Cargo.toml
 ```
 
 See [the Stellar Dominion example guide](examples/stellar-dominion/README.md) for the controls, architecture mapping, and current scope.
