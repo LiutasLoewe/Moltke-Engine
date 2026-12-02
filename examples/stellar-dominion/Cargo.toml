@@ -17,3 +17,4 @@ moltke-content = { path = "../../crates/moltke-content" }
 moltke-modding = { path = "../../crates/moltke-modding" }
 moltke-runtime = { path = "../../crates/moltke-runtime" }
 moltke-net = { path = "../../crates/moltke-net" }
+toml = "0.8"
