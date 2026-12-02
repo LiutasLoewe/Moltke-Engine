@@ -1,7 +1,8 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
 use moltke_content::{
-    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemDefinition, SystemPhase,\n    SystemRegistry, VirtualFileSystem,
+    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemDefinition, SystemPhase,
+    SystemRegistry, VirtualFileSystem,
 };
 use moltke_core::{
     CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EntityId, EventId,
@@ -1311,7 +1312,7 @@ after = ["events.evaluate"]
 }
 
 fn run_lua_probe() -> Result<String, String> {
-    let sandbox = LuaSandbox::new(1_048_576)
+    let sandbox = LuaSandbox::new(4_194_304)
         .map_err(|error| error.to_string())?;
     let mut simulation = Simulation::new(0x1A_2B_3C);
     let commands = sandbox.execute_commands(
