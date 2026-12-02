@@ -1,16 +1,23 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
+use moltke_content::{
+    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemRegistry, VirtualFileSystem,
+};
 use moltke_core::{
-    CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EdgeId, EntityId,
-    EventId, Fixed, FixedStepClock, MapEdge, MapGraph, MapNode, PlayerId, Position3, ProvinceId,
-    QueuedCommand, Simulation, StatId, Tick, TriggerExpr,
+    CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EntityId, EventId,
+    Fixed, FixedStepClock, MapGraph, MapNode, PlayerId, Position3, ProvinceId, QueuedCommand,
+    Replay, Simulation, StatId, Tick, TriggerExpr, WorldState,
 };
 use moltke_events::{EventCatalog, EventDefinition, EventEngine, EventOption};
 use moltke_gameplay::{
     Campaign, GameplayModule, GameplayState, Mission, PopulationGroup, ProductionRule,
     ResourceId, Technology, Treaty, UnitStack, UnitStackId,
 };
+use moltke_map::{generate_grid, GridConfig};
+use moltke_modding::LuaSandbox;
+use moltke_net::LockstepCoordinator;
 use moltke_presentation::{MapModeDefinition, MapModeId, MapRenderSnapshot, NodeStyle};
+use moltke_runtime::{RuntimeHost, RuntimeSystem, SystemContext};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -21,6 +28,8 @@ const EMPIRE_ENTITY: EntityId = EntityId(100);
 const RIVAL_ENTITY: EntityId = EntityId(200);
 const SCOUT_ID: UnitStackId = UnitStackId(1);
 const SAVE_FILE: &str = "stellar-dominion-save.json";
+const DEFAULT_GALAXY_SEED: u64 = 0x51_7E_11_A2;
+const GALAXY_META_ENTITY: EntityId = EntityId(300);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Screen {
@@ -87,23 +96,19 @@ struct Game {
     save_path: String,
     message: String,
     last_hash: String,
+    galaxy_seed: u64,
+    engine_probe_results: Vec<(String, String)>,
 }
 
 impl Game {
     fn new() -> Self {
-        let systems = vec![
-            StarSystem { id: 1, name: "SOL", x: 120, y: 330, energy: 5, minerals: 4, science: 2, population: 8_400, description: "The cradle of humanity. A dense inner system with established orbital industry." },
-            StarSystem { id: 2, name: "KEPLER", x: 350, y: 180, energy: 4, minerals: 3, science: 5, population: 0, description: "A promising frontier system. Long-range scans show rich deposits and unusual signals." },
-            StarSystem { id: 3, name: "VEGA", x: 610, y: 210, energy: 3, minerals: 7, science: 2, population: 5_200, description: "A well-defended system claimed by the Helios Compact." },
-            StarSystem { id: 4, name: "EPSILON ERIDANI", x: 390, y: 470, energy: 3, minerals: 4, science: 6, population: 0, description: "A quiet yellow star surrounded by a dense asteroid belt and several research opportunities." },
-            StarSystem { id: 5, name: "SIRIUS", x: 130, y: 600, energy: 7, minerals: 2, science: 3, population: 2_100, description: "A young colony supporting the frontier with energy and ship components." },
-            StarSystem { id: 6, name: "TAU CETI", x: 770, y: 470, energy: 4, minerals: 6, science: 3, population: 3_800, description: "A Helios Compact industrial hub at the edge of charted space." },
-            StarSystem { id: 7, name: "NYX", x: 830, y: 120, energy: 3, minerals: 3, science: 8, population: 0, description: "An unclaimed system. Deep-space instruments have detected a repeating signal." },
-            StarSystem { id: 8, name: "PROCYON", x: 580, y: 650, energy: 6, minerals: 5, science: 4, population: 0, description: "An isolated system with a potentially valuable network of mineral-rich moons." },
-        ];
+        Self::new_with_seed(DEFAULT_GALAXY_SEED)
+    }
 
-        let graph = build_galaxy(&systems);
-        let mut simulation = Simulation::new(0x51_7E_11_A2);
+    fn new_with_seed(galaxy_seed: u64) -> Self {
+        let galaxy_seed = galaxy_seed & i64::MAX as u64;
+        let (systems, graph) = generate_galaxy(galaxy_seed);
+        let mut simulation = Simulation::new(galaxy_seed);
         *simulation.state_mut().map_graph_mut() = graph;
         simulation.set_calendar_config(CalendarConfig {
             epoch_tick: Tick(1),
@@ -136,7 +141,7 @@ impl Game {
         for system in &systems {
             let owner = match system.id {
                 1 | 5 => Some(EMPIRE_ID),
-                3 | 6 => Some(RIVAL_ID),
+                3 | 8 => Some(RIVAL_ID),
                 _ => None,
             };
             push(CommandAction::AddProvince {
@@ -163,6 +168,17 @@ impl Game {
                 value: ComponentValue::Boolean(entity == RIVAL_ENTITY),
             });
         }
+        push(CommandAction::CreateEntity { entity_id: GALAXY_META_ENTITY });
+        push(CommandAction::AddEntityTag {
+            entity_id: GALAXY_META_ENTITY,
+            tag: "campaign_meta".to_owned(),
+        });
+        push(CommandAction::SetComponentField {
+            entity_id: GALAXY_META_ENTITY,
+            component: "campaign".to_owned(),
+            field: "galaxy_seed".to_owned(),
+            value: ComponentValue::Integer(galaxy_seed as i64),
+        });
         simulation.schedule_commands(initial_commands).expect("valid initial commands");
         simulation.step().expect("initial campaign tick");
 
@@ -194,7 +210,7 @@ impl Game {
             outputs: BTreeMap::from([
                 (energy.clone(), 5),
                 (minerals.clone(), 4),
-                (food.clone(), 10),
+                (food.clone(), 15),
             ]),
         }).expect("valid resource production rule");
         gameplay.economy.add_production_rule(ProductionRule {
@@ -212,6 +228,14 @@ impl Game {
             needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
             ideology_bp: BTreeMap::from([("materialist".to_owned(), 5_500), ("scientist".to_owned(), 4_500)]),
         }).expect("valid population group");
+        gameplay.economy.add_population(PopulationGroup {
+            id: EntityId(102),
+            inventory_owner: EMPIRE_ENTITY,
+            location: moltke_core::NodeId(5),
+            size: 2_100,
+            needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
+            ideology_bp: BTreeMap::from([("materialist".to_owned(), 3_000), ("scientist".to_owned(), 7_000)]),
+        }).expect("valid frontier population group");
 
         gameplay.research.add_technology(Technology {
             id: "stellar_cartography".to_owned(),
@@ -306,6 +330,8 @@ impl Game {
             save_path: SAVE_FILE.to_owned(),
             message: "Welcome, Commander. The frontier is open. Survey the Nyx signal and secure the Kepler corridor.".to_owned(),
             last_hash: String::new(),
+            galaxy_seed,
+            engine_probe_results: Vec::new(),
         };
         game.refresh_hash();
         game
