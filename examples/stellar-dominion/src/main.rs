@@ -626,7 +626,7 @@ impl Game {
     }
 
     fn advance_rival_ai(&mut self, next_tick: u64) {
-        if next_tick % 3 != 0 {
+        if !next_tick.is_multiple_of(3) {
             return;
         }
 
@@ -2065,7 +2065,7 @@ fn run_lockstep_probe() -> Result<String, String> {
     let peers = [PlayerId(1), PlayerId(2)];
     let mut coordinator = LockstepCoordinator::new(peers)
         .map_err(|error| format!("{error:?}"))?;
-    let mut simulation = Simulation::new(0x10C5_7E9);
+    let mut simulation = Simulation::new(0x010C_57E9);
     let tick = Tick(1);
     coordinator.submit(PlayerId(1), tick, Vec::new(), Tick(0))
         .map_err(|error| format!("{error:?}"))?;
