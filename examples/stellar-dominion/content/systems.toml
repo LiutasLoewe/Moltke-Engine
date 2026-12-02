@@ -1,0 +1,23 @@
+[[systems]]
+id = "campaign.events"
+phase = "events"
+enabled_by_default = true
+after = []
+
+[[systems]]
+id = "campaign.core_commands"
+phase = "commands"
+enabled_by_default = true
+after = ["campaign.events"]
+
+[[systems]]
+id = "campaign.economy"
+phase = "gameplay"
+enabled_by_default = true
+after = ["campaign.core_commands"]
+
+[[systems]]
+id = "campaign.research"
+phase = "gameplay"
+enabled_by_default = true
+after = ["campaign.economy"]
