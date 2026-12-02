@@ -1,8 +1,8 @@
 # Stellar Dominion — Moltke Engine v1 Showcase
 
-A compact, original space grand-strategy campaign demonstrating how multiple Moltke Engine v1 crates can be composed into one playable desktop example.
+A native, original space grand-strategy / 4X vertical slice demonstrating how the Moltke Engine v1 crates compose into one campaign. The game loop covers galaxy generation, exploration, colonization, empire growth, economy, research, diplomacy, missions, fleet movement, events, logistics and a deterministic combat encounter.
 
-The project is inspired by the broad 4X / space-grand-strategy genre. It is not a Stellaris clone in the asset, lore, content, or data sense: it uses original names and sample content, and does not load Paradox assets, saves, APIs, or mods.
+This is an original genre-inspired sample, not a reproduction of Stellaris assets, story, databases, saves, APIs, or mods.
 
 ## Run
 
@@ -14,61 +14,80 @@ From the repository root:
 cargo run --manifest-path examples/stellar-dominion/Cargo.toml
 ```
 
-Validate the example package separately:
+Validate and test the isolated example package:
 
 ```sh
 cargo check --manifest-path examples/stellar-dominion/Cargo.toml
 cargo test --manifest-path examples/stellar-dominion/Cargo.toml
 ```
 
-The example is intentionally excluded from the engine workspace. Its path dependencies still point directly at the v1 crates in this repository.
+The example is intentionally excluded from the engine workspace. Its path dependencies point directly at the v1 crates in this repository; it does not change the workspace's engine crate list or root lockfile.
 
-## What you can do
+## Playable features
 
-- Inspect an eight-system galaxy with bidirectional hyperlanes and three map modes: political control, resource richness, and exploration.
-- Select a star system, inspect its local resource profile, and establish colonies in connected unclaimed systems.
-- Plot a science-ship route. The engine graph performs deterministic shortest-path search and the gameplay military module advances the unit along its saved order.
-- Advance or pause the campaign, step one tick at a time, and change simulation speed.
-- Watch energy, minerals, food, alloys, research, population, and mission progress.
-- Progress through a technology tree with prerequisites.
-- Review diplomatic relations and an expiring research pact with the Helios Compact.
-- Resolve a scripted anomaly through a choice window. Both choices submit typed commands to the next simulation tick.
-- Save and load the campaign as JSON from the top command bar.
-- Open the Engine Lab to inspect live world counts, entity data, enabled modules, and the canonical state checksum.
-- See a deterministic AI colonization recommendation scored with the multi-worker utility scorer.
+- **Procedural galaxy:** a seed-driven 4×3 starfield, generated terrain classes, system-specific energy/mineral/science yields, varied system names, terrain-weighted hyperlane costs, and optional long-range lanes. The grid generator guarantees a connected base graph; the terrain profile decides the extra routes.
+- **New Galaxy:** generate a new campaign from the next seed. The seed is stored in a generic campaign entity and restored with the campaign save.
+- **Galaxy map:** political, resource and exploration overlays; selectable systems; hyperlane visualization; system intelligence inspector.
+- **Expansion:** establish colonies in connected unclaimed systems, pay energy/minerals, and add new system-specific production rules.
+- **Economy and population:** energy, minerals, food and alloys; deterministic production rules; food needs for population groups; system-dependent research income.
+- **Research:** technology progress, prerequisites and completion.
+- **Exploration:** plot a science-ship route using graph shortest-path search; the military module advances the saved movement order on campaign ticks.
+- **Diplomacy:** rival empire identity, relationship score and a time-limited research treaty.
+- **Missions:** a survey-the-frontier directive with progress.
+- **Anomaly events:** a tick-triggered event with two choices. Choice effects are queued as typed simulation commands.
+- **AI advisor:** multi-worker utility scoring ranks available colonization targets.
+- **Campaign controls:** pause/resume, single-tick stepping, variable tick speed, save/load JSON, and a live canonical state checksum.
 
-## Engine feature tour
+## Engine Lab
 
-| Moltke crate / system | How this example uses it |
+Open **Engine Lab** and press **Run all module probes**. These isolated checks call the actual v1 APIs; they do not mutate the active campaign.
+
+| Probe | Real engine API demonstrated |
 | --- | --- |
-| `moltke-core` | Fixed-step clock, configurable calendar, deterministic ticks, typed and ordered commands, countries, provinces, map graph, generic entities/components, stat values, save state, canonical checksums |
-| `moltke-gameplay` | Campaign orchestration and campaign saves; economy production; population needs; research prerequisites; missions; diplomacy relations and treaties; unit stacks and movement |
-| `moltke-events` | Data-validated event catalog, trigger expression, pending player choice, choice effects queued as simulation commands |
-| `moltke-ai` | Parallel deterministic utility scoring for candidate colonization targets |
-| `moltke-presentation` | Renderer-neutral map snapshots and map-mode styling consumed by the egui view |
-| `eframe / egui` | Native desktop UI, interactive map, inspector, research, empire, diplomacy, diagnostics, and event window |
+| Procedural galaxy | `moltke-map::generate_grid`, seeded terrain and deterministic graph generation |
+| Raster region import | `moltke-map::import_region_map`, RGB palette, adjacency graph construction |
+| Content packages | `GameManifest`, `ModManifest`, dependency resolution, `VirtualFileSystem` overlays and content fingerprinting |
+| System schedule | TOML `SystemRegistry` validation and phase/dependency ordering |
+| Lua mod command bridge | Isolated `LuaSandbox`, memory/instruction budgets and Lua-to-typed-command conversion |
+| Rust runtime | `RuntimeHost`, registered `RuntimeSystem` handlers and deterministic per-system RNG |
+| Replay verification | Core `Replay`, command recording, state checkpoints and deterministic rebuild |
+| Logistics and combat | Trade-route delivery, battle resolution and diplomacy war-score updates |
+| Lockstep coordination | Peer tick barrier and state-hash verification through `LockstepCoordinator` |
+
+The main playable campaign also uses:
+
+| Crate | Live campaign role |
+| --- | --- |
+| `moltke-core` | Authoritative world state, typed commands, ordered command queues, generic entities/components, calendar, save state and canonical checksums |
+| `moltke-map` | Seeded graph generation used for the playable galaxy |
+| `moltke-gameplay` | Economy, population, research, missions, diplomacy, science-ship movement, plus independent Engine Lab probes for logistics and combat |
+| `moltke-events` | Event catalog, trigger evaluation, pending choice and command-based effects |
+| `moltke-ai` | Parallel deterministic utility scoring for the colony advisor |
+| `moltke-presentation` | Renderer-neutral map snapshots and map-mode styling |
+| `eframe / egui` | Native desktop UI, interactive galaxy, inspector and management screens |
 
 ## Architecture notes
 
-The simulation is authoritative. UI controls submit typed commands for future ticks; the presentation reads world state and map snapshots. The campaign coordinator advances event evaluation, core commands, and enabled gameplay modules through the v1 campaign pipeline.
+The simulation is authoritative. UI controls submit typed commands for future ticks; the presentation reads world state and map snapshots. The campaign coordinator advances event evaluation, core commands and enabled gameplay modules through the fixed v1 campaign pipeline.
 
-The sample uses deterministic integer values, ordered maps/sets, a seeded simulation, fixed simulation ticks, and a canonical state checksum. The checksum is a replay/desynchronization diagnostic, not a cryptographic integrity guarantee.
+The sample uses integer/fixed-point authoritative values, ordered maps/sets, seeded randomness, fixed simulation ticks and canonical state checksums. The checksum is a replay/desynchronization diagnostic, not a cryptographic integrity guarantee.
 
-Campaign persistence is provided by `Campaign::to_save_json` and `Campaign::from_save_json`; the save includes the core simulation plus optional gameplay state. The event definitions are sample game content kept in the example source, not a separate user-editable content package.
+Campaign persistence uses `Campaign::to_save_json` and `Campaign::from_save_json`. The generated galaxy seed is stored in a generic core entity component, so loading a campaign recreates the matching system names and system profiles.
+
+The Engine Lab runs small isolated examples so the content, scripting, runtime, replay and lockstep components can be demonstrated without changing the state of the player's running campaign.
 
 ## Deliberate scope
 
-This is a showcase vertical slice, not a finished commercial-scale 4X game. The map is a fixed sample galaxy; there is no complete AI rival, ship designer, tactical combat interface, multiplayer session, mod browser, or full content-authoring workflow.
+This is a showcase vertical slice, not a finished commercial-scale 4X game. The sample rival is static; there is no full rival AI empire, ship designer, advanced fleet command UI, large technology tree, complete diplomacy action system, production renderer, multiplayer socket transport, or finished mod browser. The lockstep crate is a coordination primitive; the host game still needs to provide authenticated network transport.
 
-Other v1 crates are not presented as implemented features of this demo. In particular, Lua mod execution, TOML package mounting and system scheduling, imported raster-map workflows, and lockstep networking are not wired into this sample UI. They remain independent engine capabilities that can be demonstrated in separate examples or later milestones.
+Lua scripting, content packages, the generic runtime host, replay verification, region-map import and lockstep coordination are demonstrated in the Engine Lab; they are not all wired into the main campaign tick loop.
 
 ## Suggested next steps
 
-1. Replace the fixed galaxy with seeded procedural generation through `moltke-map`.
-2. Move systems, technologies, missions, and event definitions into a TOML content package.
-3. Add a Lua event/mod sandbox panel backed by `moltke-modding`.
-4. Bind the data-defined system schedule to compiled rules through `moltke-runtime`.
-5. Add diplomacy actions, fleets, combat encounters, and an AI rival.
-6. Add a separate lockstep demo using `moltke-net`.
+1. Load a full galaxy scenario from a TOML content package instead of the current generated sample.
+2. Add rival empire turns and use the utility scorer for colonization, economy and diplomacy decisions.
+3. Add a fleet overview, ship construction, logistics UI and combat reports.
+4. Add Lua-authored events and empire policies loaded from a mounted mod package.
+5. Connect authenticated transport to the lockstep coordinator for an actual multiplayer host.
 
-All game-specific content in this directory is original sample content.
+All game-specific names, scenario data and sample content in this directory are original.
