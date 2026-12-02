@@ -12,8 +12,8 @@ members = [
     "crates/moltke-runtime",
     "crates/moltke-net",
     "crates/moltke-app",
-    "examples/stellar-dominion",
 ]
+exclude = ["examples/stellar-dominion"]
 
 [workspace.package]
 version = "0.1.0"
