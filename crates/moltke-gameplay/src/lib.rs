@@ -8,6 +8,32 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+// JSON object keys must be strings. Serialize maps with composite keys as
+// arrays of key/value pairs so campaign saves remain lossless and portable.
+mod serde_map_as_pairs {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<K, V, S>(map: &BTreeMap<K, V>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        K: Serialize + Ord,
+        V: Serialize,
+        S: Serializer,
+    {
+        map.iter().collect::<Vec<_>>().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        let entries = Vec::<(K, V)>::deserialize(deserializer)?;
+        Ok(entries.into_iter().collect())
+    }
+}
+
 const CAMPAIGN_SAVE_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -410,6 +436,7 @@ impl PopulationGroup {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EconomyState {
+    #[serde(with = "serde_map_as_pairs")]
     inventory: BTreeMap<(EntityId, ResourceId), i64>,
     production_rules: BTreeMap<u64, ProductionRule>,
     populations: BTreeMap<EntityId, PopulationGroup>,
@@ -633,6 +660,7 @@ pub struct PeaceOffer {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiplomacyState {
+    #[serde(with = "serde_map_as_pairs")]
     relations: BTreeMap<(EntityId, EntityId), i16>,
     treaties: BTreeMap<u64, Treaty>,
     wars: BTreeMap<u64, War>,
