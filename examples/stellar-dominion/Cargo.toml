@@ -12,3 +12,8 @@ moltke-events = { path = "../../crates/moltke-events" }
 moltke-gameplay = { path = "../../crates/moltke-gameplay" }
 moltke-presentation = { path = "../../crates/moltke-presentation" }
 moltke-ai = { path = "../../crates/moltke-ai" }
+moltke-map = { path = "../../crates/moltke-map" }
+moltke-content = { path = "../../crates/moltke-content" }
+moltke-modding = { path = "../../crates/moltke-modding" }
+moltke-runtime = { path = "../../crates/moltke-runtime" }
+moltke-net = { path = "../../crates/moltke-net" }
