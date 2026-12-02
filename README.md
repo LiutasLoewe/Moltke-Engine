@@ -23,6 +23,18 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `Campaign::advance_tick` coordinates event evaluation, core commands, and enabled gameplay modules in a fixed phase order. Economy changes are planned before commit so arithmetic errors do not leave partial production or population consumption.
 - Renderer-neutral graph snapshots, ordered tag-driven map modes, typed UI fields, and bounded nested tooltips.
 
+## Featured example: Stellar Dominion
+
+The `Examples` branch includes **Stellar Dominion**, a native space-strategy showcase that composes the v1 core, gameplay, events, AI, and presentation crates. It demonstrates galaxy-map snapshots, colonization, a campaign economy, research, diplomacy, military movement, event choices, campaign JSON saves, and deterministic state diagnostics.
+
+Run it from the repository root with:
+
+```sh
+cargo run -p stellar-dominion
+```
+
+See [the Stellar Dominion example guide](examples/stellar-dominion/README.md) for the controls, architecture mapping, and current scope.
+
 ## Workspace
 
 - `moltke-core`: authoritative state, ticks, commands, graph, modifiers, events, saves, and replays.
