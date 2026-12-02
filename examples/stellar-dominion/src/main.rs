@@ -428,6 +428,11 @@ impl Game {
     }
 
     fn advance_tick(&mut self) {
+        let research_points = self.systems.iter()
+            .filter(|system| self.owner(system.id) == Some(EMPIRE_ID))
+            .map(|system| system.science.max(0) as u64)
+            .sum::<u64>();
+        self.campaign.gameplay_mut().research.set_research_points(EMPIRE_ENTITY, research_points);
         match self.campaign.advance_tick(&self.event_engine, &self.event_catalog, &BTreeMap::new()) {
             Ok(report) => {
                 for result in report.gameplay.research {
@@ -501,8 +506,24 @@ impl Game {
                         .unwrap_or(99)
                         .saturating_add(1)
                         .max(100);
+                    let saved_seed = self.campaign.simulation().state().entities()
+                        .get(GALAXY_META_ENTITY)
+                        .and_then(|entity| entity.components.get("campaign"))
+                        .and_then(|fields| fields.get("galaxy_seed"))
+                        .and_then(|value| match value {
+                            ComponentValue::Integer(seed) => u64::try_from(*seed).ok(),
+                            _ => None,
+                        });
+                    if let Some(seed) = saved_seed {
+                        self.galaxy_seed = seed;
+                        let (systems, _) = generate_galaxy(seed);
+                        self.systems = systems;
+                    }
                     self.research_progress.clear();
-                    self.mission_progress = 0;
+                    if let Some(mission) = self.campaign.gameplay().missions.missions().get("survey_the_frontier") {
+                        self.mission_progress = mission.progress;
+                        self.mission_completed = mission.progress >= mission.required_progress;
+                    }
                     self.refresh_hash();
                     self.message = format!("Campaign loaded from {}.", self.save_path);
                 }
@@ -591,6 +612,7 @@ impl Game {
     }
 
     fn top_bar(&mut self, ctx: &egui::Context) {
+        let mut regenerate_galaxy = false;
         egui::TopBottomPanel::top("command_deck").exact_height(66.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(8.0);
@@ -602,6 +624,10 @@ impl Game {
                 let date = self.campaign.simulation().calendar_date().ok();
                 if let Some(date) = date {
                     ui.label(egui::RichText::new(format!("{:04}.{:02}.{:02}", date.year, date.month, date.day)).strong().color(Color32::WHITE));
+                }
+                ui.label(egui::RichText::new(format!("SEED {:08X}", self.galaxy_seed & 0xffff_ffff)).monospace().size(10.0).color(Color32::from_rgb(129, 158, 190)));
+                if ui.button("New Galaxy").on_hover_text("Generate a new deterministic galaxy from the next seed").clicked() {
+                    regenerate_galaxy = true;
                 }
                 ui.separator();
                 self.resource_chip(ui, "ENERGY", self.resource_stock(0), Color32::from_rgb(246, 198, 93));
@@ -629,6 +655,10 @@ impl Game {
                 ui.add_space(8.0);
             });
         });
+        if regenerate_galaxy {
+            let next_seed = self.galaxy_seed.wrapping_add(1) & i64::MAX as u64;
+            *self = Self::new_with_seed(next_seed);
+        }
     }
 
     fn resource_chip(&self, ui: &mut egui::Ui, name: &str, value: i64, color: Color32) {
@@ -968,7 +998,8 @@ impl Game {
     fn event_window(&mut self, ctx: &egui::Context) {
         let pending = self.campaign.simulation().state().event_runtime().pending().values().next().cloned();
         if let Some(event) = pending {
-            egui::Window::new("UNIDENTIFIED SIGNAL  //  NYX")
+            let anomaly_system = self.system(7).name;
+            egui::Window::new(format!("UNIDENTIFIED SIGNAL  //  {anomaly_system}"))
                 .id(Id::new("nyx_anomaly_event"))
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .collapsible(false)
@@ -978,7 +1009,7 @@ impl Game {
                     ui.label(egui::RichText::new("SCIENCE DIVISION PRIORITY TRANSMISSION").size(9.0).strong().color(Color32::from_rgb(117, 190, 224)));
                     ui.add_space(8.0);
                     ui.heading("A signal beneath the ice");
-                    ui.label("A repeating pattern has been detected in the Nyx system. The signal appears to contain structured data, but its origin is unknown.");
+                    ui.label(format!("A repeating pattern has been detected in {anomaly_system}. The signal appears to contain structured data, but its origin is unknown."));
                     ui.add_space(10.0);
                     if ui.button("Decode the transmission  •  gain anomaly insight").clicked() {
                         self.choose_event("decode");
