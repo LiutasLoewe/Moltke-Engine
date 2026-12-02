@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
 use moltke_content::{
-    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemRegistry,
+    resolve_mod_order, GameManifest, ModManifest, SystemRegistry,
     VirtualFileSystem,
 };
 use moltke_core::{
