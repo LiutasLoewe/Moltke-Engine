@@ -25,15 +25,18 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 
 ## Featured example: Stellar Dominion
 
-The `Examples` branch includes **Stellar Dominion**, a native space-strategy showcase that composes the v1 core, gameplay, events, AI, and presentation crates. It demonstrates galaxy-map snapshots, colonization, a campaign economy, research, diplomacy, military movement, event choices, campaign JSON saves, and deterministic state diagnostics.
+The `Examples` branch contains **Stellar Dominion**, a native space grand-strategy showcase built against Moltke v1. It now includes seeded procedural galaxy generation, terrain/resource profiles, optional long-range hyperlanes, colonization, a system-based economy, population, research, diplomacy, missions, science-ship movement, anomaly events, AI colonization scoring, and campaign JSON saves.
 
-Run it from the repository root with:
+The **Engine Lab** runs isolated probes against additional engine components: RGB region-map import, content/mod dependency resolution and VFS overlays, TOML system schedules, the Lua command bridge, the deterministic Rust runtime host, replay verification, trade logistics, combat resolution, and lockstep peer coordination.
+
+Run it from the repository root:
 
 ```sh
 cargo run --manifest-path examples/stellar-dominion/Cargo.toml
 ```
 
-See [the Stellar Dominion example guide](examples/stellar-dominion/README.md) for the controls, architecture mapping, and current scope.
+The example package is intentionally excluded from the workspace; it depends on the v1 crates by local path. See [the full Stellar Dominion guide](examples/stellar-dominion/README.md) for the controls, feature matrix, Engine Lab probes, and current limitations.
+
 
 ## Workspace
 
