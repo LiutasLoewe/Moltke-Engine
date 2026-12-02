@@ -1355,10 +1355,11 @@ after = ["events.evaluate"]
     let effective = vfs.read_text("defines/economy.toml")
         .map_err(|error| format!("{error:?}"))?
         .unwrap_or("missing");
+    let fingerprint = vfs.fingerprint();
     let ordered_mods = order.iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
     let scheduled = registry.schedule().iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
     Ok(format!(
-        "manifest valid; mod order [{ordered_mods}]; {} mounted file(s), {} override(s); schedule [{scheduled}]; effective data: {}",
+        "manifest valid; mod order [{ordered_mods}]; {} mounted file(s), {} override(s); schedule [{scheduled}]; content fingerprint {fingerprint}; effective data: {}",
         vfs.files().count(),
         vfs.overrides().len(),
         effective.trim().replace('\n', ", "),
@@ -1651,6 +1652,7 @@ mod tests {
         assert!(run_lua_probe().is_ok());
         assert!(run_runtime_probe().is_ok());
         assert!(run_replay_probe().is_ok());
+        assert!(run_logistics_combat_probe().is_ok());
         assert!(run_lockstep_probe().is_ok());
     }
 
