@@ -11,15 +11,17 @@ Requires Rust 1.88+.
 From the repository root:
 
 ```sh
-cargo run -p stellar-dominion
+cargo run --manifest-path examples/stellar-dominion/Cargo.toml
 ```
 
-Run the usual workspace validation as well:
+Validate the example package separately:
 
 ```sh
-cargo check --workspace --all-targets
-cargo test --workspace
+cargo check --manifest-path examples/stellar-dominion/Cargo.toml
+cargo test --manifest-path examples/stellar-dominion/Cargo.toml
 ```
+
+The example is intentionally excluded from the engine workspace. Its path dependencies still point directly at the v1 crates in this repository.
 
 ## What you can do
 
