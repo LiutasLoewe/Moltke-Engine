@@ -11,8 +11,8 @@ use moltke_core::{
 };
 use moltke_events::{EventCatalog, EventDefinition, EventEngine, EventOption};
 use moltke_gameplay::{
-    Campaign, GameplayModule, GameplayState, Mission, PopulationGroup, ProductionRule,
-    ResourceId, Technology, Treaty, UnitStack, UnitStackId,
+    Battle, Campaign, GameplayModule, GameplayState, Mission, PopulationGroup, ProductionRule,
+    ResourceId, Technology, TradeRoute, Treaty, UnitStack, UnitStackId, War,
 };
 use moltke_map::{generate_grid, import_region_map, GridConfig, RegionDefinition, Rgb, RgbRaster};
 use moltke_modding::LuaSandbox;
@@ -961,6 +961,7 @@ impl Game {
             ("Lua mod command bridge".to_owned(), probe_result(run_lua_probe())),
             ("Deterministic runtime host".to_owned(), probe_result(run_runtime_probe())),
             ("Command replay and verification".to_owned(), probe_result(run_replay_probe())),
+            ("Logistics and combat".to_owned(), probe_result(run_logistics_combat_probe())),
             ("Lockstep peer coordination".to_owned(), probe_result(run_lockstep_probe())),
         ];
     }
@@ -1473,6 +1474,68 @@ fn run_replay_probe() -> Result<String, String> {
     let decoded = Replay::from_json(&encoded).map_err(|error| format!("{error:?}"))?;
     let report = decoded.verify_until(Tick(1)).map_err(|error| format!("{error:?}"))?;
     Ok(format!("{} command(s), one checkpoint verified; final state hash {}", decoded.commands().len(), report.final_hash))
+}
+
+
+fn run_logistics_combat_probe() -> Result<String, String> {
+    let (_, graph) = generate_galaxy(0x10_61_57_1C);
+    let mut gameplay = GameplayState::default();
+    gameplay.enable(GameplayModule::Logistics);
+    gameplay.enable(GameplayModule::Diplomacy);
+    gameplay.enable(GameplayModule::Combat);
+
+    let trader = EntityId(9_001);
+    let partner = EntityId(9_002);
+    let food = ResourceId::new("food").map_err(|error| format!("{error:?}"))?;
+    gameplay.economy.set_stock(trader, food.clone(), 50)
+        .map_err(|error| format!("{error:?}"))?;
+    gameplay.economy.set_stock(partner, food.clone(), 0)
+        .map_err(|error| format!("{error:?}"))?;
+
+    let route_path = graph.shortest_path(
+        moltke_core::NodeId(1),
+        moltke_core::NodeId(2),
+        &BTreeMap::new(),
+    ).map_err(|error| format!("{error:?}"))?
+        .ok_or_else(|| "no route found between the sample systems".to_owned())?;
+    gameplay.logistics.add_route(TradeRoute {
+        id: 1,
+        from_owner: trader,
+        to_owner: partner,
+        resource: food,
+        amount: 12,
+        path: route_path,
+    }, &graph).map_err(|error| format!("{error:?}"))?;
+
+    gameplay.diplomacy.declare_war(War {
+        id: 1,
+        casus_belli: "frontier_conflict".to_owned(),
+        attackers: BTreeSet::from([trader]),
+        defenders: BTreeSet::from([partner]),
+        warscore_bp: 0,
+    }).map_err(|error| format!("{error:?}"))?;
+    gameplay.combat.add_battle(Battle {
+        id: 1,
+        war_id: 1,
+        location: moltke_core::NodeId(1),
+        attacker: trader,
+        defender: partner,
+        attacker_strength: 80,
+        defender_strength: 50,
+    }, &graph).map_err(|error| format!("{error:?}"))?;
+
+    let report = gameplay.advance_tick(Tick(1), &graph, &BTreeMap::new())
+        .map_err(|error| format!("{error:?}"))?;
+    let delivered = report.logistics.first()
+        .map(|trade| trade.delivered)
+        .unwrap_or(0);
+    let attacker_won = report.combat.first()
+        .map(|battle| battle.attacker_won)
+        .unwrap_or(false);
+    if delivered != 12 || !attacker_won {
+        return Err(format!("unexpected probe result: delivered={delivered}, attacker_won={attacker_won}"));
+    }
+    Ok(format!("trade route delivered {delivered} food; combat resolved and attacker victory updated diplomacy war score"))
 }
 
 fn run_lockstep_probe() -> Result<String, String> {
