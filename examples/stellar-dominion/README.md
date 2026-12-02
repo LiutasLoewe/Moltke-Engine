@@ -32,10 +32,10 @@ The example is intentionally excluded from the engine workspace. Its path depend
 - **Economy and population:** energy, minerals, food and alloys; deterministic production rules; food needs for population groups; system-dependent research income.
 - **Research:** technology progress, prerequisites and completion.
 - **Exploration:** plot a science-ship route using graph shortest-path search; the military module advances the saved movement order on campaign ticks.
-- **Diplomacy:** rival empire identity, relationship score and a time-limited research treaty.
+- **Diplomacy and rival AI:** the Helios Compact is a persistent autonomous empire with its own energy, minerals, food, alloys, populations, research tree and patrol fleets. Every third simulation tick it ranks expansion, industry, research, fleet construction and diplomatic outreach with `moltke-ai::rank_candidates`, then commits its selected directive through typed core commands. Its stockpiles and AI directives live in the campaign save.
 - **Missions:** a survey-the-frontier directive with progress.
 - **Anomaly events:** a tick-triggered event with two choices. Choice effects are queued as typed simulation commands.
-- **AI advisor:** multi-worker utility scoring ranks available colonization targets.
+- **AI systems:** the player-facing multi-worker advisor ranks colony targets, while the rival runs a separate deterministic decision loop with utility-scored strategic priorities, persistent policy / decision metadata and independent economy and research progression.
 - **Campaign controls:** pause/resume, single-tick stepping, variable tick speed, save/load JSON, and a live canonical state checksum.
 
 ## Data and script examples
@@ -74,7 +74,7 @@ The main playable campaign also uses:
 | `moltke-map` | Seeded graph generation used for the playable galaxy |
 | `moltke-gameplay` | Economy, population, research, missions, diplomacy, science-ship movement, plus independent Engine Lab probes for logistics and combat |
 | `moltke-events` | Event catalog, trigger evaluation, pending choice and command-based effects |
-| `moltke-ai` | Parallel deterministic utility scoring for the colony advisor |
+| `moltke-ai` | Parallel deterministic utility scoring for both the colony advisor and the autonomous Helios strategy planner |
 | `moltke-presentation` | Renderer-neutral map snapshots and map-mode styling |
 | `eframe / egui` | Native desktop UI, interactive galaxy, inspector and management screens |
 
@@ -90,15 +90,15 @@ The Engine Lab runs small isolated examples so the content, scripting, runtime, 
 
 ## Deliberate scope
 
-This is a showcase vertical slice, not a finished commercial-scale 4X game. The sample rival is static; there is no full rival AI empire, ship designer, advanced fleet command UI, large technology tree, complete diplomacy action system, production renderer, multiplayer socket transport, or finished mod browser. The lockstep crate is a coordination primitive; the host game still needs to provide authenticated network transport.
+This is a showcase vertical slice, not a finished commercial-scale 4X game. The rival AI is a focused vertical slice rather than a full grand-strategy opponent: it does not yet run a multi-front war planner, negotiate a broad treaty catalog, design custom ships, or use a large technology tree. The sample also has no production renderer, multiplayer socket transport, or finished mod browser. The lockstep crate is a coordination primitive; the host game still needs to provide authenticated network transport.
 
 Lua scripting, content packages, the generic runtime host, replay verification, region-map import and lockstep coordination are demonstrated in the Engine Lab; they are not all wired into the main campaign tick loop.
 
 ## Suggested next steps
 
 1. Load a full galaxy scenario from a TOML content package instead of the current generated sample.
-2. Add rival empire turns and use the utility scorer for colonization, economy and diplomacy decisions.
-3. Add a fleet overview, ship construction, logistics UI and combat reports.
+2. Expand the rival planner with strategic wars, peace offers, multi-fleet orders and configurable personalities.
+3. Add player fleet construction, logistics routes, tactical combat reports and a richer technology tree.
 4. Add Lua-authored events and empire policies loaded from a mounted mod package.
 5. Connect authenticated transport to the lockstep coordinator for an actual multiplayer host.
 
