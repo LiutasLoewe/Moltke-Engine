@@ -1350,7 +1350,7 @@ fn run_lua_probe() -> Result<String, String> {
     let commands = sandbox.execute_commands(
         "species_bootstrap.lua",
         &script,
-
+        &simulation,
         PlayerId(77),
         10,
         50_000,
