@@ -1,0 +1,4 @@
+id = "stellar_dominion"
+version = "0.2.0"
+base_locale = "en"
+modules = ["economy", "research", "diplomacy", "military", "events"]
