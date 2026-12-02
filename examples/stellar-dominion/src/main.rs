@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 const PLAYER: PlayerId = PlayerId(1);
+const RIVAL_PLAYER: PlayerId = PlayerId(2);
 const EMPIRE_ID: CountryId = CountryId(1);
 const RIVAL_ID: CountryId = CountryId(2);
 const EMPIRE_ENTITY: EntityId = EntityId(100);
@@ -169,6 +170,22 @@ impl Game {
                 value: ComponentValue::Boolean(entity == RIVAL_ENTITY),
             });
         }
+        for (field, value) in [
+            ("turns", ComponentValue::Integer(0)),
+            ("last_action", ComponentValue::Text("Establishing frontier priorities".to_owned())),
+            ("last_tick", ComponentValue::Integer(1)),
+            ("last_score", ComponentValue::Integer(0)),
+            ("policy", ComponentValue::Text("Adaptive".to_owned())),
+            ("research_bonus", ComponentValue::Integer(0)),
+            ("industry_count", ComponentValue::Integer(0)),
+        ] {
+            push(CommandAction::SetComponentField {
+                entity_id: RIVAL_ENTITY,
+                component: "ai_directive".to_owned(),
+                field: field.to_owned(),
+                value,
+            });
+        }
         push(CommandAction::CreateEntity { entity_id: GALAXY_META_ENTITY });
         push(CommandAction::AddEntityTag {
             entity_id: GALAXY_META_ENTITY,
@@ -239,6 +256,65 @@ impl Game {
             needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
             ideology_bp: BTreeMap::from([("materialist".to_owned(), 3_000), ("scientist".to_owned(), 7_000)]),
         }).expect("valid frontier population group");
+
+        gameplay.economy.set_stock(RIVAL_ENTITY, energy.clone(), 100).expect("rival initial energy");
+        gameplay.economy.set_stock(RIVAL_ENTITY, minerals.clone(), 105).expect("rival initial minerals");
+        gameplay.economy.set_stock(RIVAL_ENTITY, food.clone(), 120).expect("rival initial food");
+        gameplay.economy.set_stock(RIVAL_ENTITY, alloys.clone(), 14).expect("rival initial alloys");
+        for system in systems.iter().filter(|system| matches!(system.id, 3 | 8)) {
+            gameplay.economy.add_production_rule(ProductionRule {
+                id: 200 + u64::from(system.id),
+                owner: RIVAL_ENTITY,
+                max_cycles_per_tick: 1,
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::from([
+                    (energy.clone(), u32::try_from(system.energy).expect("positive rival energy")),
+                    (minerals.clone(), u32::try_from(system.minerals).expect("positive rival minerals")),
+                    (food.clone(), 8),
+                ]),
+            }).expect("valid rival home-system production rule");
+        }
+        gameplay.economy.add_population(PopulationGroup {
+            id: EntityId(203),
+            inventory_owner: RIVAL_ENTITY,
+            location: moltke_core::NodeId(3),
+            size: 5_200,
+            needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
+            ideology_bp: BTreeMap::from([("industrialist".to_owned(), 5_500), ("scientist".to_owned(), 4_500)]),
+        }).expect("valid rival core population");
+        gameplay.economy.add_population(PopulationGroup {
+            id: EntityId(208),
+            inventory_owner: RIVAL_ENTITY,
+            location: moltke_core::NodeId(8),
+            size: 3_800,
+            needs_per_1000: BTreeMap::from([(food.clone(), 1)]),
+            ideology_bp: BTreeMap::from([("industrialist".to_owned(), 3_500), ("scientist".to_owned(), 6_500)]),
+        }).expect("valid rival frontier population");
+
+        gameplay.research.add_technology(Technology {
+            id: "helios_phase_array".to_owned(),
+            owner: RIVAL_ENTITY,
+            prerequisites: BTreeSet::new(),
+            progress: 0,
+            required_progress: 70,
+        }).expect("valid rival starter technology");
+        gameplay.research.add_technology(Technology {
+            id: "helios_fabrication".to_owned(),
+            owner: RIVAL_ENTITY,
+            prerequisites: BTreeSet::from(["helios_phase_array".to_owned()]),
+            progress: 0,
+            required_progress: 120,
+        }).expect("valid rival advanced technology");
+        gameplay.research.set_research_points(RIVAL_ENTITY, 5);
+
+        gameplay.military.add_stack(UnitStack {
+            id: UnitStackId(2),
+            owner: RIVAL_ENTITY,
+            location: moltke_core::NodeId(3),
+            strength: 10,
+            supply: 45,
+            movement_per_tick: 1,
+        }, simulation.state().map_graph()).expect("valid rival patrol fleet");
 
         gameplay.research.add_technology(Technology {
             id: "stellar_cartography".to_owned(),
@@ -367,6 +443,65 @@ impl Game {
             .sum()
     }
 
+    fn rival_stock(&self, index: usize) -> i64 {
+        self.campaign.gameplay().economy.stock(RIVAL_ENTITY, &self.resource_ids[index])
+    }
+
+    fn rival_system_count(&self) -> usize {
+        self.systems.iter().filter(|system| self.owner(system.id) == Some(RIVAL_ID)).count()
+    }
+
+    fn rival_population(&self) -> u64 {
+        self.systems.iter()
+            .filter(|system| self.owner(system.id) == Some(RIVAL_ID))
+            .map(|system| system.population)
+            .sum()
+    }
+
+    fn rival_fleet_count(&self) -> usize {
+        self.campaign.gameplay().military.stacks().values()
+            .filter(|stack| stack.owner == RIVAL_ENTITY)
+            .count()
+    }
+
+    fn rival_ai_int(&self, field: &str) -> i64 {
+        self.campaign.simulation().state().entities().get(RIVAL_ENTITY)
+            .and_then(|entity| entity.components.get("ai_directive"))
+            .and_then(|fields| fields.get(field))
+            .and_then(|value| match value {
+                ComponentValue::Integer(number) => Some(*number),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    fn rival_ai_text(&self, field: &str) -> String {
+        self.campaign.simulation().state().entities().get(RIVAL_ENTITY)
+            .and_then(|entity| entity.components.get("ai_directive"))
+            .and_then(|fields| fields.get(field))
+            .and_then(|value| match value {
+                ComponentValue::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "Unavailable".to_owned())
+    }
+
+    fn rival_ai_turns(&self) -> u64 {
+        self.rival_ai_int("turns").max(0) as u64
+    }
+
+    fn can_empire_colonize(&self, country_id: CountryId, inventory_owner: EntityId, system_id: u32) -> bool {
+        if self.owner(system_id).is_some()
+            || self.campaign.gameplay().economy.stock(inventory_owner, &self.resource_ids[0]) < 10
+            || self.campaign.gameplay().economy.stock(inventory_owner, &self.resource_ids[1]) < 15
+        {
+            return false;
+        }
+        self.campaign.simulation().state().map_graph().edges().values().any(|edge| {
+            edge.to.0 == system_id && self.owner(edge.from.0) == Some(country_id)
+        })
+    }
+
     fn can_colonize(&self, system_id: u32) -> bool {
         if self.owner(system_id).is_some() || self.resource_stock(0) < 10 || self.resource_stock(1) < 15 {
             return false;
@@ -446,7 +581,297 @@ impl Game {
         }
     }
 
+    fn advance_rival_ai(&mut self, next_tick: u64) {
+        if next_tick % 3 != 0 {
+            return;
+        }
+
+        let mut candidates = Vec::new();
+        let directive = |intent: &str| CommandAction::SetComponentField {
+            entity_id: RIVAL_ENTITY,
+            component: "ai_directive".to_owned(),
+            field: "pending_intent".to_owned(),
+            value: ComponentValue::Text(intent.to_owned()),
+        };
+
+        for system in &self.systems {
+            if self.can_empire_colonize(RIVAL_ID, RIVAL_ENTITY, system.id) {
+                candidates.push(UtilityCandidate {
+                    actor_id: RIVAL_ENTITY,
+                    action_id: format!("colonize_{}", system.id),
+                    base_score: Fixed::from_raw(0),
+                    features: BTreeMap::from([
+                        ("expansion".to_owned(), Fixed::from_raw(10_000)),
+                        ("economy".to_owned(), Fixed::from_raw(system.energy * 450 + system.minerals * 550)),
+                        ("science".to_owned(), Fixed::from_raw(system.science * 1_000)),
+                        ("security".to_owned(), Fixed::from_raw(0)),
+                        ("diplomacy".to_owned(), Fixed::from_raw(0)),
+                    ]),
+                    command: CommandAction::TransferProvince {
+                        province_id: ProvinceId(system.id),
+                        new_owner: Some(RIVAL_ID),
+                    },
+                });
+            }
+        }
+
+        if self.rival_ai_int("industry_count") < 4
+            && self.rival_stock(0) >= 24
+            && self.rival_stock(1) >= 28
+        {
+            candidates.push(UtilityCandidate {
+                actor_id: RIVAL_ENTITY,
+                action_id: "build_industry".to_owned(),
+                base_score: Fixed::from_raw(700),
+                features: BTreeMap::from([
+                    ("expansion".to_owned(), Fixed::from_raw(0)),
+                    ("economy".to_owned(), Fixed::from_raw(10_000)),
+                    ("science".to_owned(), Fixed::from_raw(0)),
+                    ("security".to_owned(), Fixed::from_raw(500)),
+                    ("diplomacy".to_owned(), Fixed::from_raw(0)),
+                ]),
+                command: directive("industrialize"),
+            });
+        }
+
+        if (!self.campaign.gameplay().research.complete(RIVAL_ENTITY, "helios_phase_array")
+            || !self.campaign.gameplay().research.complete(RIVAL_ENTITY, "helios_fabrication"))
+            && self.rival_ai_int("research_bonus") < 8
+        {
+            candidates.push(UtilityCandidate {
+                actor_id: RIVAL_ENTITY,
+                action_id: "research_focus".to_owned(),
+                base_score: Fixed::from_raw(800),
+                features: BTreeMap::from([
+                    ("expansion".to_owned(), Fixed::from_raw(0)),
+                    ("economy".to_owned(), Fixed::from_raw(0)),
+                    ("science".to_owned(), Fixed::from_raw(10_000)),
+                    ("security".to_owned(), Fixed::from_raw(0)),
+                    ("diplomacy".to_owned(), Fixed::from_raw(0)),
+                ]),
+                command: directive("scientific_focus"),
+            });
+        }
+
+        if self.rival_fleet_count() < 3 && self.rival_stock(3) >= 8 && self.rival_stock(0) >= 10 {
+            candidates.push(UtilityCandidate {
+                actor_id: RIVAL_ENTITY,
+                action_id: "commission_fleet".to_owned(),
+                base_score: Fixed::from_raw(600),
+                features: BTreeMap::from([
+                    ("expansion".to_owned(), Fixed::from_raw(2_000)),
+                    ("economy".to_owned(), Fixed::from_raw(0)),
+                    ("science".to_owned(), Fixed::from_raw(0)),
+                    ("security".to_owned(), Fixed::from_raw(10_000)),
+                    ("diplomacy".to_owned(), Fixed::from_raw(0)),
+                ]),
+                command: directive("fleet_readiness"),
+            });
+        }
+
+        let relation = self.campaign.gameplay().diplomacy.relation(EMPIRE_ENTITY, RIVAL_ENTITY);
+        if relation < 8_000 {
+            candidates.push(UtilityCandidate {
+                actor_id: RIVAL_ENTITY,
+                action_id: "diplomatic_outreach".to_owned(),
+                base_score: Fixed::from_raw(900),
+                features: BTreeMap::from([
+                    ("expansion".to_owned(), Fixed::from_raw(0)),
+                    ("economy".to_owned(), Fixed::from_raw(0)),
+                    ("science".to_owned(), Fixed::from_raw(0)),
+                    ("security".to_owned(), Fixed::from_raw(0)),
+                    ("diplomacy".to_owned(), Fixed::from_raw(10_000)),
+                ]),
+                command: directive("diplomatic_outreach"),
+            });
+        }
+
+        let weights = UtilityWeights {
+            by_feature: BTreeMap::from([
+                ("expansion".to_owned(), Fixed::from_raw(6_500)),
+                ("economy".to_owned(), Fixed::from_raw(4_200)),
+                ("science".to_owned(), Fixed::from_raw(4_000)),
+                ("security".to_owned(), Fixed::from_raw(4_200)),
+                ("diplomacy".to_owned(), Fixed::from_raw(4_500)),
+            ]),
+        };
+        let Ok(ranked) = rank_candidates(&candidates, &weights, 2) else {
+            return;
+        };
+        let Some(best) = ranked.first() else {
+            return;
+        };
+
+        let action_id = best.action_id.clone();
+        let score = best.score.raw();
+        let mut last_action = String::new();
+        let mut policy = "Adaptive";
+        let mut next_research_bonus = self.rival_ai_int("research_bonus").max(0);
+        let mut next_industry_count = self.rival_ai_int("industry_count").max(0);
+        let mut queued = Vec::new();
+
+        if let Some(target_text) = action_id.strip_prefix("colonize_") {
+            let Ok(target) = target_text.parse::<u32>() else { return; };
+            if !self.can_empire_colonize(RIVAL_ID, RIVAL_ENTITY, target) {
+                return;
+            }
+            queued.push(CommandAction::TransferProvince {
+                province_id: ProvinceId(target),
+                new_owner: Some(RIVAL_ID),
+            });
+            last_action = format!("Chartered a colony in {}", self.system(target).name);
+            policy = "Expansionist";
+        } else {
+            match action_id.as_str() {
+                "build_industry" => {
+                    last_action = "Commissioned a new industrial production line".to_owned();
+                    policy = "Industrialist";
+                    next_industry_count = next_industry_count.saturating_add(1);
+                }
+                "research_focus" => {
+                    last_action = "Redirected resources toward advanced research".to_owned();
+                    policy = "Scientific";
+                    next_research_bonus = (next_research_bonus + 2).min(8);
+                }
+                "commission_fleet" => {
+                    last_action = "Commissioned a new patrol fleet".to_owned();
+                    policy = "Militarist";
+                }
+                "diplomatic_outreach" => {
+                    last_action = "Opened a new diplomatic channel with the Republic".to_owned();
+                    policy = "Diplomatic";
+                }
+                _ => return,
+            }
+        }
+
+        let next_turns = self.rival_ai_turns().saturating_add(1);
+        for (field, value) in [
+            ("turns", ComponentValue::Integer(next_turns.min(i64::MAX as u64) as i64)),
+            ("last_action", ComponentValue::Text(last_action.clone())),
+            ("last_tick", ComponentValue::Integer(next_tick.min(i64::MAX as u64) as i64)),
+            ("last_score", ComponentValue::Integer(score)),
+            ("policy", ComponentValue::Text(policy.to_owned())),
+            ("research_bonus", ComponentValue::Integer(next_research_bonus)),
+            ("industry_count", ComponentValue::Integer(next_industry_count)),
+        ] {
+            queued.push(CommandAction::SetComponentField {
+                entity_id: RIVAL_ENTITY,
+                component: "ai_directive".to_owned(),
+                field: field.to_owned(),
+                value,
+            });
+        }
+
+        let mut sequence = self.sequence;
+        let commands = queued.into_iter().map(|action| {
+            let command = QueuedCommand::new(Tick(next_tick), RIVAL_PLAYER, sequence, action);
+            sequence = sequence.saturating_add(1);
+            command
+        }).collect::<Vec<_>>();
+        if let Err(error) = self.campaign.simulation_mut().schedule_commands(commands) {
+            self.message = format!("Helios Compact command rejected: {error:?}");
+            return;
+        }
+        self.sequence = sequence;
+
+        match action_id.as_str() {
+            action if action.starts_with("colonize_") => {
+                let target = action.trim_start_matches("colonize_").parse::<u32>().expect("validated target");
+                let colony = self.system(target).clone();
+                let energy_stock = self.rival_stock(0) - 10;
+                let mineral_stock = self.rival_stock(1) - 15;
+                let resources = self.resource_ids.clone();
+                {
+                    let economy = &mut self.campaign.gameplay_mut().economy;
+                    economy.set_stock(RIVAL_ENTITY, resources[0].clone(), energy_stock).expect("affordable rival colony");
+                    economy.set_stock(RIVAL_ENTITY, resources[1].clone(), mineral_stock).expect("affordable rival colony");
+                    economy.add_production_rule(ProductionRule {
+                        id: 300 + u64::from(target),
+                        owner: RIVAL_ENTITY,
+                        max_cycles_per_tick: 1,
+                        inputs: BTreeMap::new(),
+                        outputs: BTreeMap::from([
+                            (resources[0].clone(), u32::try_from(colony.energy).expect("positive colony energy")),
+                            (resources[1].clone(), u32::try_from(colony.minerals).expect("positive colony minerals")),
+                            (resources[2].clone(), 4),
+                        ]),
+                    }).expect("unique rival colony production rule");
+                    economy.add_population(PopulationGroup {
+                        id: EntityId(2_000 + u64::from(target)),
+                        inventory_owner: RIVAL_ENTITY,
+                        location: moltke_core::NodeId(target),
+                        size: 1_200,
+                        needs_per_1000: BTreeMap::from([(resources[2].clone(), 1)]),
+                        ideology_bp: BTreeMap::from([("industrialist".to_owned(), 4_000), ("scientist".to_owned(), 6_000)]),
+                    }).expect("unique rival colony population");
+                }
+                if let Some(system) = self.systems.iter_mut().find(|system| system.id == target) {
+                    system.population = 1_200;
+                }
+            }
+            "build_industry" => {
+                let resources = self.resource_ids.clone();
+                let energy_stock = self.rival_stock(0) - 12;
+                let mineral_stock = self.rival_stock(1) - 12;
+                let economy = &mut self.campaign.gameplay_mut().economy;
+                economy.set_stock(RIVAL_ENTITY, resources[0].clone(), energy_stock).expect("industry energy reserve");
+                economy.set_stock(RIVAL_ENTITY, resources[1].clone(), mineral_stock).expect("industry mineral reserve");
+                economy.add_production_rule(ProductionRule {
+                    id: 5_000 + next_tick,
+                    owner: RIVAL_ENTITY,
+                    max_cycles_per_tick: 1,
+                    inputs: BTreeMap::from([(resources[0].clone(), 3), (resources[1].clone(), 1)]),
+                    outputs: BTreeMap::from([(resources[1].clone(), 2), (resources[3].clone(), 1)]),
+                }).expect("unique rival industrial production rule");
+            }
+            "research_focus" => {}
+            "commission_fleet" => {
+                let resources = self.resource_ids.clone();
+                let energy_stock = self.rival_stock(0) - 10;
+                let alloy_stock = self.rival_stock(3) - 8;
+                let home_system = self.systems.iter()
+                    .find(|system| self.owner(system.id) == Some(RIVAL_ID))
+                    .map(|system| system.id)
+                    .unwrap_or(3);
+                let graph = self.campaign.simulation().state().map_graph().clone();
+                {
+                    let economy = &mut self.campaign.gameplay_mut().economy;
+                    economy.set_stock(RIVAL_ENTITY, resources[0].clone(), energy_stock).expect("fleet energy reserve");
+                    economy.set_stock(RIVAL_ENTITY, resources[3].clone(), alloy_stock).expect("fleet alloy reserve");
+                }
+                self.campaign.gameplay_mut().military.add_stack(UnitStack {
+                    id: UnitStackId(1_000 + next_tick),
+                    owner: RIVAL_ENTITY,
+                    location: moltke_core::NodeId(home_system),
+                    strength: 9,
+                    supply: 40,
+                    movement_per_tick: 1,
+                }, &graph).expect("unique rival fleet");
+            }
+            "diplomatic_outreach" => {
+                let current = self.campaign.gameplay().diplomacy.relation(EMPIRE_ENTITY, RIVAL_ENTITY);
+                let improved = current.saturating_add(600).min(8_500);
+                self.campaign.gameplay_mut().diplomacy
+                    .set_relation(EMPIRE_ENTITY, RIVAL_ENTITY, improved)
+                    .expect("valid bilateral relations");
+            }
+            _ => {}
+        }
+    }
+
     fn advance_tick(&mut self) {
+        let next_tick = self.campaign.simulation().state().tick().0.saturating_add(1);
+        self.advance_rival_ai(next_tick);
+
+        let rival_research_bonus = self.rival_ai_int("research_bonus").max(0) as u64;
+        let rival_research_points = self.systems.iter()
+            .filter(|system| self.owner(system.id) == Some(RIVAL_ID))
+            .map(|system| system.science.max(0) as u64)
+            .sum::<u64>()
+            .saturating_add(rival_research_bonus);
+        self.campaign.gameplay_mut().research.set_research_points(RIVAL_ENTITY, rival_research_points);
+
         let research_points = self.systems.iter()
             .filter(|system| self.owner(system.id) == Some(EMPIRE_ID))
             .map(|system| system.science.max(0) as u64)
@@ -890,6 +1315,21 @@ impl Game {
             ui.label("The gameplay population module tracks a separate population group with food needs and ideology shares.");
             ui.label(format!("Food stock after needs: {}", self.resource_stock(2)));
         });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("Strategic balance of power");
+            ui.columns(2, |columns| {
+                columns[0].heading("United Terran Republic");
+                columns[0].label(format!("{} systems", self.empire_system_count()));
+                columns[0].label(format!("{} population", format_population(self.empire_population())));
+                columns[0].label(format!("{} science / tick", self.systems.iter().filter(|system| self.owner(system.id) == Some(EMPIRE_ID)).map(|system| system.science).sum::<i64>()));
+                columns[1].heading("Helios Compact");
+                columns[1].label(format!("{} systems", self.rival_system_count()));
+                columns[1].label(format!("{} population", format_population(self.rival_population())));
+                columns[1].label(format!("{} fleets", self.rival_fleet_count()));
+            });
+            ui.label(format!("Helios policy: {} — {}", self.rival_ai_text("policy"), self.rival_ai_text("last_action")));
+        });
     }
 
     fn research_view(&self, ui: &mut egui::Ui) {
@@ -936,6 +1376,23 @@ impl Game {
             ui.separator();
             ui.label("Active agreement: Research Pact");
             ui.label("The treaty is stored in the diplomacy module and has a deterministic expiry tick.");
+            ui.separator();
+            ui.heading("Rival intelligence");
+            ui.label(format!("Controlled systems: {}  •  Population: {}", self.rival_system_count(), format_population(self.rival_population())));
+            ui.label(format!("AI turns: {}  •  Fleets: {}", self.rival_ai_turns(), self.rival_fleet_count()));
+            ui.label(format!("Current policy: {}", self.rival_ai_text("policy")));
+            ui.label(format!("Last directive: {}", self.rival_ai_text("last_action")));
+            ui.label(format!("Last AI tick: {}  •  Utility: {}", self.rival_ai_int("last_tick"), self.rival_ai_int("last_score")));
+            ui.separator();
+            ui.label("Helios stockpiles");
+            for (label, index) in [("Energy", 0), ("Minerals", 1), ("Food", 2), ("Alloys", 3)] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(self.rival_stock(index).to_string()).strong());
+                    });
+                });
+            }
         });
         ui.add_space(10.0);
         ui.group(|ui| {
@@ -961,6 +1418,7 @@ impl Game {
             ("Lua mod command bridge".to_owned(), probe_result(run_lua_probe())),
             ("Deterministic runtime host".to_owned(), probe_result(run_runtime_probe())),
             ("Command replay and verification".to_owned(), probe_result(run_replay_probe())),
+            ("Rival empire strategic AI".to_owned(), probe_result(run_rival_ai_probe())),
             ("Logistics and combat".to_owned(), probe_result(run_logistics_combat_probe())),
             ("Lockstep peer coordination".to_owned(), probe_result(run_lockstep_probe())),
         ];
@@ -1503,6 +1961,23 @@ fn run_logistics_combat_probe() -> Result<String, String> {
     Ok(format!("trade route delivered {delivered} food; combat resolved and attacker victory updated diplomacy war score"))
 }
 
+fn run_rival_ai_probe() -> Result<String, String> {
+    let mut game = Game::new();
+    for _ in 0..30 {
+        game.advance_tick();
+    }
+    let systems = game.rival_system_count();
+    let turns = game.rival_ai_turns();
+    let fleets = game.rival_fleet_count();
+    if systems <= 2 || turns < 8 || fleets < 1 {
+        return Err(format!("rival AI did not reach expected milestones: systems={systems}, turns={turns}, fleets={fleets}"));
+    }
+    Ok(format!(
+        "Helios executed {turns} deterministic decision turns; controls {systems} systems, fields {fleets} fleets; latest policy: {}",
+        game.rival_ai_text("policy"),
+    ))
+}
+
 fn run_lockstep_probe() -> Result<String, String> {
     let peers = [PlayerId(1), PlayerId(2)];
     let mut coordinator = LockstepCoordinator::new(peers)
@@ -1617,6 +2092,7 @@ mod tests {
         assert!(run_runtime_probe().is_ok());
         assert!(run_replay_probe().is_ok());
         assert!(run_logistics_combat_probe().is_ok());
+        assert!(run_rival_ai_probe().is_ok());
         assert!(run_lockstep_probe().is_ok());
     }
 
@@ -1638,6 +2114,43 @@ mod tests {
         game.choose_event("decode");
         game.advance_tick();
         assert_eq!(game.campaign.simulation().state().base_stat(EMPIRE_ENTITY, &StatId::new("anomaly_insight").expect("stat")).raw(), 30_000);
+    }
+
+    #[test]
+    fn rival_ai_expands_and_replays_identically_for_matching_seeds() {
+        let mut first = Game::new_with_seed(424_242);
+        let mut second = Game::new_with_seed(424_242);
+        for _ in 0..30 {
+            first.advance_tick();
+            second.advance_tick();
+        }
+        assert!(first.rival_system_count() > 2);
+        assert!(first.rival_ai_turns() >= 8);
+        assert_eq!(first.rival_ai_turns(), second.rival_ai_turns());
+        assert_eq!(first.rival_ai_text("last_action"), second.rival_ai_text("last_action"));
+        assert_eq!(first.rival_stock(0), second.rival_stock(0));
+        for id in 1..=12 {
+            assert_eq!(first.owner(id), second.owner(id));
+        }
+    }
+
+    #[test]
+    fn rival_ai_state_and_economy_survive_campaign_save_round_trip() {
+        let mut game = Game::new();
+        for _ in 0..18 {
+            game.advance_tick();
+        }
+        let save = game.campaign.to_save_json().expect("campaign serializes");
+        let loaded = Campaign::from_save_json(&save).expect("campaign reloads");
+        assert_eq!(
+            loaded.gameplay().economy.stock(RIVAL_ENTITY, &game.resource_ids[0]),
+            game.rival_stock(0),
+        );
+        let ai_fields = loaded.simulation().state().entities().get(RIVAL_ENTITY)
+            .and_then(|entity| entity.components.get("ai_directive"))
+            .expect("rival AI component persists");
+        assert_eq!(ai_fields.get("turns"), Some(&ComponentValue::Integer(game.rival_ai_int("turns"))));
+        assert_eq!(ai_fields.get("last_action"), Some(&ComponentValue::Text(game.rival_ai_text("last_action"))));
     }
 
     #[test]
