@@ -1,74 +1,72 @@
-# Stellar Dominion — Moltke Engine Example
+# Stellar Dominion — Moltke Engine v1 Showcase
 
-An original space grand-strategy / 4X game example built on the Moltke Engine v1 API.
+A compact, original space grand-strategy campaign demonstrating how multiple Moltke Engine v1 crates can be composed into one playable desktop example.
 
-This example is inspired by the broad genre and gameplay loop of games such as Stellaris. It is not a copy of Stellaris, does not use Paradox assets or data, and does not load Stellaris saves or mods. All names, lore, maps, and future game content should be original.
+The project is inspired by the broad 4X / space-grand-strategy genre. It is not a Stellaris clone in the asset, lore, content, or data sense: it uses original names and sample content, and does not load Paradox assets, saves, APIs, or mods.
 
-## Engine baseline
+## Run
 
-This example targets the `main.v1` engine line (Rust 1.88+, edition 2024). It deliberately lives under `examples/` and does not change workspace crates or engine APIs.
-
-The v1 engine already provides useful foundations:
-
-- deterministic ticks, seeded randomness, commands, saves, and replay checksums
-- graph-based maps and pathfinding
-- countries, provinces, ownership, and stability
-- event choices and scripted effects
-- optional economy, population, diplomacy, and military-movement modules
-- renderer-neutral map snapshots and the existing egui desktop shell
-
-## Game concept
-
-**Stellar Dominion** is a single-player, pausable space empire simulator. The galaxy is represented as a graph:
-
-| Space-game concept | Moltke v1 starting point |
-| --- | --- |
-| Star system | Map node / province |
-| Hyperlane | Directed map edge |
-| Empire | Country |
-| System control | Province owner |
-| Galaxy map | Map render snapshot |
-| Game day | Simulation tick / configured calendar |
-| Random anomaly | Event runtime and seeded random stream |
-
-## Intended playable vertical slice
-
-The first playable milestone should focus on a small, complete loop rather than attempting to reproduce every feature of a large commercial 4X game:
-
-1. Generate or load a small galaxy with named star systems and hyperlanes.
-2. Select an empire and inspect its systems.
-3. Explore an unclaimed neighboring system.
-4. Spend resources to establish a colony and claim the system.
-5. Produce basic energy, minerals, and research each game cycle.
-6. Research one of a few technologies and unlock a simple bonus.
-7. Move a fleet along hyperlanes and resolve a lightweight encounter.
-8. Present occasional anomalies as event choices.
-9. Save and reload the campaign deterministically.
-
-## Suggested follow-up milestones
-
-- **MVP:** galaxy map, empire ownership, exploration, colonization, basic resources, research, save/load.
-- **Strategy:** diplomacy, trade, factions, policies, population growth, and more event chains.
-- **Military:** fleets, ship designs, movement orders, combat resolution, and strategic objectives.
-- **Presentation:** star-system detail panel, resource bar, research and diplomacy screens, map overlays, and tooltips.
-- **Late game:** crises, federations, megastructures, and procedural galaxy scenarios.
-
-## Running the current engine shell
+Requires Rust 1.88+.
 
 From the repository root:
 
 ```sh
-cargo run -p moltke-app
+cargo run -p stellar-dominion
 ```
 
-The current desktop shell is a generic map/scenario editor and simulation demonstrator. It is **not yet the finished Stellar Dominion game**: its built-in demo scenario is still the engine's generic frontier map. Use the editor to explore the existing map, ownership, tick, and scenario-save facilities.
+Run the usual workspace validation as well:
 
-## Implementation notes
+```sh
+cargo check --workspace --all-targets
+cargo test --workspace
+```
 
-Keep authoritative gameplay state deterministic: use integer or fixed-point quantities, stable ordered collections, seeded randomness, and typed commands. Treat rendering as a view of simulation state. Do not let UI frame timing directly change authoritative game outcomes.
+## What you can do
 
-Before adding game-specific systems, inspect the v1 APIs in `moltke-core`, `moltke-gameplay`, `moltke-events`, `moltke-map`, and `moltke-presentation`. Prefer composing existing modules over changing engine contracts for this example.
+- Inspect an eight-system galaxy with bidirectional hyperlanes and three map modes: political control, resource richness, and exploration.
+- Select a star system, inspect its local resource profile, and establish colonies in connected unclaimed systems.
+- Plot a science-ship route. The engine graph performs deterministic shortest-path search and the gameplay military module advances the unit along its saved order.
+- Advance or pause the campaign, step one tick at a time, and change simulation speed.
+- Watch energy, minerals, food, alloys, research, population, and mission progress.
+- Progress through a technology tree with prerequisites.
+- Review diplomatic relations and an expiring research pact with the Helios Compact.
+- Resolve a scripted anomaly through a choice window. Both choices submit typed commands to the next simulation tick.
+- Save and load the campaign as JSON from the top command bar.
+- Open the Engine Lab to inspect live world counts, entity data, enabled modules, and the canonical state checksum.
+- See a deterministic AI colonization recommendation scored with the multi-worker utility scorer.
 
-## Status
+## Engine feature tour
 
-This folder documents the game concept and a staged implementation plan. It does not claim that the full feature list above is implemented yet.
+| Moltke crate / system | How this example uses it |
+| --- | --- |
+| `moltke-core` | Fixed-step clock, configurable calendar, deterministic ticks, typed and ordered commands, countries, provinces, map graph, generic entities/components, stat values, save state, canonical checksums |
+| `moltke-gameplay` | Campaign orchestration and campaign saves; economy production; population needs; research prerequisites; missions; diplomacy relations and treaties; unit stacks and movement |
+| `moltke-events` | Data-validated event catalog, trigger expression, pending player choice, choice effects queued as simulation commands |
+| `moltke-ai` | Parallel deterministic utility scoring for candidate colonization targets |
+| `moltke-presentation` | Renderer-neutral map snapshots and map-mode styling consumed by the egui view |
+| `eframe / egui` | Native desktop UI, interactive map, inspector, research, empire, diplomacy, diagnostics, and event window |
+
+## Architecture notes
+
+The simulation is authoritative. UI controls submit typed commands for future ticks; the presentation reads world state and map snapshots. The campaign coordinator advances event evaluation, core commands, and enabled gameplay modules through the v1 campaign pipeline.
+
+The sample uses deterministic integer values, ordered maps/sets, a seeded simulation, fixed simulation ticks, and a canonical state checksum. The checksum is a replay/desynchronization diagnostic, not a cryptographic integrity guarantee.
+
+Campaign persistence is provided by `Campaign::to_save_json` and `Campaign::from_save_json`; the save includes the core simulation plus optional gameplay state. The event definitions are sample game content kept in the example source, not a separate user-editable content package.
+
+## Deliberate scope
+
+This is a showcase vertical slice, not a finished commercial-scale 4X game. The map is a fixed sample galaxy; there is no complete AI rival, ship designer, tactical combat interface, multiplayer session, mod browser, or full content-authoring workflow.
+
+Other v1 crates are not presented as implemented features of this demo. In particular, Lua mod execution, TOML package mounting and system scheduling, imported raster-map workflows, and lockstep networking are not wired into this sample UI. They remain independent engine capabilities that can be demonstrated in separate examples or later milestones.
+
+## Suggested next steps
+
+1. Replace the fixed galaxy with seeded procedural generation through `moltke-map`.
+2. Move systems, technologies, missions, and event definitions into a TOML content package.
+3. Add a Lua event/mod sandbox panel backed by `moltke-modding`.
+4. Bind the data-defined system schedule to compiled rules through `moltke-runtime`.
+5. Add diplomacy actions, fleets, combat encounters, and an AI rival.
+6. Add a separate lockstep demo using `moltke-net`.
+
+All game-specific content in this directory is original sample content.
