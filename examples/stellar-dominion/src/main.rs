@@ -808,7 +808,7 @@ impl Game {
         ui.label(egui::RichText::new("Empire administration • Economy • Population").color(Color32::from_rgb(145, 164, 189)));
         ui.add_space(10.0);
         ui.columns(3, |columns| {
-            stat_card(&mut columns[0], "CONTROLLED SYSTEMS", &self.empire_system_count().to_string(), "of 8 charted systems");
+            stat_card(&mut columns[0], "CONTROLLED SYSTEMS", &self.empire_system_count().to_string(), "of 12 generated systems");
             stat_card(&mut columns[1], "POPULATION", &format_population(self.empire_population()), "across controlled systems");
             stat_card(&mut columns[2], "SIMULATION TICK", &self.campaign.simulation().state().tick().0.to_string(), "authoritative integer time");
         });
@@ -1028,22 +1028,88 @@ impl eframe::App for Game {
     }
 }
 
-fn build_galaxy(systems: &[StarSystem]) -> MapGraph {
+fn generate_galaxy(seed: u64) -> (Vec<StarSystem>, MapGraph) {
+    const STAR_NAMES: [&str; 16] = [
+        "SOL", "KEPLER", "VEGA", "EPSILON ERIDANI", "SIRIUS", "TAU CETI",
+        "NYX", "PROCYON", "ARCTURUS", "MINTAKA", "CALLISTO", "ZEPHYR",
+        "ALTAIR", "NEMESIS", "AURELIA", "HELIOS",
+    ];
+    const TERRAIN_DESCRIPTIONS: [&str; 5] = [
+        "Sparse system with quiet orbital lanes and a few scattered resource sites.",
+        "A mineral-rich system with several unusual asteroid formations.",
+        "A balanced system with stable worlds and promising industrial sites.",
+        "A high-energy system with active stellar phenomena and research potential.",
+        "An exceptional frontier system with complex signals and rare materials.",
+    ];
+
+    let generated = generate_grid(
+        GridConfig {
+            width: 4,
+            height: 3,
+            first_node_id: 1,
+            first_edge_id: 1,
+            wrap_x: false,
+            wrap_y: false,
+        },
+        seed,
+    ).expect("bounded galaxy grid generation must succeed");
+
+    let name_offset = (seed % STAR_NAMES.len() as u64) as usize;
+    let mut systems = Vec::with_capacity(12);
     let mut graph = MapGraph::default();
-    for system in systems {
+
+    for index in 0..12_u32 {
+        let id = index + 1;
+        let node_id = moltke_core::NodeId(id);
+        let source_node = generated.graph.nodes().get(&node_id).expect("generated node exists");
+        let source_position = source_node.position.expect("generated node has a position");
+        let terrain = u32::from(*generated.terrain_by_node.get(&node_id).expect("terrain generated for every node"));
+        let x = 65 + source_position.x * 285 + if source_position.y % 2 == 1 { 80 } else { 0 };
+        let y = 55 + source_position.y * 285 + if source_position.x % 2 == 1 { 35 } else { 0 };
+        let name_index = (name_offset + index as usize * 5) % STAR_NAMES.len();
+        let name = STAR_NAMES[name_index];
+        let population = match id {
+            1 => 8_400,
+            5 => 2_100,
+            3 => 5_200,
+            8 => 3_800,
+            _ => 0,
+        };
+
+        let mut tags = source_node.tags.clone();
+        tags.insert("star_system".to_owned());
+        tags.insert(format!("system_class_{terrain}"));
+        if matches!(id, 1 | 5) {
+            tags.insert("terran_space".to_owned());
+        }
+        if matches!(id, 3 | 8) {
+            tags.insert("helios_space".to_owned());
+        }
+
         graph.add_node(MapNode {
-            id: moltke_core::NodeId(system.id),
-            key: system.name.to_owned(),
-            position: Some(Position3 { x: system.x, y: system.y, z: 0 }),
-            tags: BTreeSet::new(),
-        }).expect("unique system nodes");
+            id: node_id,
+            key: name.to_owned(),
+            position: Some(Position3 { x, y, z: i64::from(terrain) }),
+            tags,
+        }).expect("unique generated star system");
+
+        systems.push(StarSystem {
+            id,
+            name,
+            x,
+            y,
+            energy: 2 + i64::from((terrain + id % 3) % 5),
+            minerals: 2 + i64::from((terrain * 2 + id % 4) % 6),
+            science: 1 + i64::from(((4 - terrain) + id % 5) % 6),
+            population,
+            description: TERRAIN_DESCRIPTIONS[terrain as usize],
+        });
     }
-    let lanes = [(1, 1, 2), (2, 2, 3), (3, 2, 4), (4, 1, 5), (5, 4, 5), (6, 3, 6), (7, 3, 7), (8, 4, 6), (9, 6, 8), (10, 5, 8)];
-    for (id, from, to) in lanes {
-        graph.add_edge(MapEdge { id: EdgeId(id), from: moltke_core::NodeId(from), to: moltke_core::NodeId(to), base_cost: 1, tags: BTreeSet::new() }).expect("unique hyperlane");
-        graph.add_edge(MapEdge { id: EdgeId(id + 100), from: moltke_core::NodeId(to), to: moltke_core::NodeId(from), base_cost: 1, tags: BTreeSet::new() }).expect("unique reverse hyperlane");
+
+    for edge in generated.graph.edges().values() {
+        graph.add_edge(edge.clone()).expect("generated hyperlane IDs are unique");
     }
-    graph
+    (systems, graph)
 }
 
 fn canvas_position(position: Option<Position3>, id: u32, rect: Rect) -> Pos2 {
@@ -1097,8 +1163,8 @@ mod tests {
     #[test]
     fn sample_campaign_has_connected_system_graph_and_empire_ownership() {
         let game = Game::new();
-        assert_eq!(game.campaign.simulation().state().map_graph().nodes().len(), 8);
-        assert_eq!(game.campaign.simulation().state().map_graph().edges().len(), 20);
+        assert_eq!(game.campaign.simulation().state().map_graph().nodes().len(), 12);
+        assert_eq!(game.campaign.simulation().state().map_graph().edges().len(), 34);
         assert_eq!(game.empire_system_count(), 2);
         assert!(game.can_colonize(2));
     }
