@@ -20,7 +20,6 @@ const RIVAL_ID: CountryId = CountryId(2);
 const EMPIRE_ENTITY: EntityId = EntityId(100);
 const RIVAL_ENTITY: EntityId = EntityId(200);
 const SCOUT_ID: UnitStackId = UnitStackId(1);
-const TICKS_PER_MONTH: u64 = 30;
 const SAVE_FILE: &str = "stellar-dominion-save.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -330,6 +329,13 @@ impl Game {
 
     fn empire_system_count(&self) -> usize {
         self.systems.iter().filter(|system| self.owner(system.id) == Some(EMPIRE_ID)).count()
+    }
+
+    fn empire_population(&self) -> u64 {
+        self.systems.iter()
+            .filter(|system| self.owner(system.id) == Some(EMPIRE_ID))
+            .map(|system| system.population)
+            .sum()
     }
 
     fn can_colonize(&self, system_id: u32) -> bool {
@@ -769,7 +775,7 @@ impl Game {
         ui.add_space(10.0);
         ui.columns(3, |columns| {
             stat_card(&mut columns[0], "CONTROLLED SYSTEMS", &self.empire_system_count().to_string(), "of 8 charted systems");
-            stat_card(&mut columns[1], "POPULATION", "10,500", "across two settled worlds");
+            stat_card(&mut columns[1], "POPULATION", &format_population(self.empire_population()), "across controlled systems");
             stat_card(&mut columns[2], "SIMULATION TICK", &self.campaign.simulation().state().tick().0.to_string(), "authoritative integer time");
         });
         ui.add_space(12.0);
@@ -1015,6 +1021,18 @@ fn canvas_position(position: Option<Position3>, id: u32, rect: Rect) -> Pos2 {
     )
 }
 
+fn format_population(value: u64) -> String {
+    let digits = value.to_string();
+    let mut formatted = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(ch);
+    }
+    formatted
+}
+
 fn stat_card(ui: &mut egui::Ui, title: &str, value: &str, subtitle: &str) {
     ui.group(|ui| {
         ui.label(egui::RichText::new(title).size(9.0).strong().color(Color32::from_rgb(115, 167, 210)));
@@ -1058,7 +1076,7 @@ mod tests {
         let loaded = Campaign::from_save_json(&save).expect("campaign reloads");
         assert_eq!(loaded.simulation().state().tick(), game.campaign.simulation().state().tick());
         assert_eq!(loaded.gameplay().economy.stock(EMPIRE_ENTITY, &game.resource_ids[0]), game.resource_stock(0));
-        assert!(loaded.gameplay().research.complete(EMPIRE_ENTITY, "stellar_cartography") == false);
+        assert!(!loaded.gameplay().research.complete(EMPIRE_ENTITY, "stellar_cartography"));
     }
 
     #[test]
