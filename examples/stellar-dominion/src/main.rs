@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use moltke_ai::{rank_candidates, UtilityCandidate, UtilityWeights};
 use moltke_content::{
-    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemRegistry, VirtualFileSystem,
+    resolve_mod_order, ContentFile, GameManifest, ModManifest, SystemDefinition, SystemPhase,\n    SystemRegistry, VirtualFileSystem,
 };
 use moltke_core::{
     CalendarConfig, CommandAction, ComponentValue, CountryId, CountryTag, EntityId, EventId,
@@ -13,7 +13,7 @@ use moltke_gameplay::{
     Campaign, GameplayModule, GameplayState, Mission, PopulationGroup, ProductionRule,
     ResourceId, Technology, Treaty, UnitStack, UnitStackId,
 };
-use moltke_map::{generate_grid, GridConfig};
+use moltke_map::{generate_grid, import_region_map, GridConfig, RegionDefinition, Rgb, RgbRaster};
 use moltke_modding::LuaSandbox;
 use moltke_net::LockstepCoordinator;
 use moltke_presentation::{MapModeDefinition, MapModeId, MapRenderSnapshot, NodeStyle};
@@ -923,9 +923,29 @@ impl Game {
         });
     }
 
-    fn engine_lab(&self, ui: &mut egui::Ui) {
+    fn run_engine_probes(&mut self) {
+        self.engine_probe_results = vec![
+            (
+                "Procedural galaxy generation".to_owned(),
+                format!(
+                    "OK • seed {} generated {} star systems and {} directed hyperlanes",
+                    self.galaxy_seed,
+                    self.campaign.simulation().state().map_graph().nodes().len(),
+                    self.campaign.simulation().state().map_graph().edges().len(),
+                ),
+            ),
+            ("Raster region-map import".to_owned(), probe_result(run_raster_import_probe())),
+            ("Content packages and system schedule".to_owned(), probe_result(run_content_probe())),
+            ("Lua mod command bridge".to_owned(), probe_result(run_lua_probe())),
+            ("Deterministic runtime host".to_owned(), probe_result(run_runtime_probe())),
+            ("Command replay and verification".to_owned(), probe_result(run_replay_probe())),
+            ("Lockstep peer coordination".to_owned(), probe_result(run_lockstep_probe())),
+        ];
+    }
+
+    fn engine_lab(&mut self, ui: &mut egui::Ui) {
         ui.heading("MOLTKE ENGINE LAB");
-        ui.label(egui::RichText::new("Live diagnostics from the running campaign").color(Color32::from_rgb(145, 164, 189)));
+        ui.label(egui::RichText::new("Live diagnostics and executable probes for the v1 engine modules").color(Color32::from_rgb(145, 164, 189)));
         ui.add_space(10.0);
         let state = self.campaign.simulation().state();
         let graph = state.map_graph();
@@ -934,11 +954,12 @@ impl Game {
                 ui.heading("Authoritative simulation");
                 ui.label(format!("Tick: {}", state.tick().0));
                 ui.label(format!("Countries: {}", state.countries().len()));
-                ui.label(format!("Provinces: {}", state.provinces().len()));
+                ui.label(format!("Provinces / star systems: {}", state.provinces().len()));
                 ui.label(format!("Map nodes: {}", graph.nodes().len()));
-                ui.label(format!("Directed edges: {}", graph.edges().len()));
+                ui.label(format!("Directed hyperlanes: {}", graph.edges().len()));
                 ui.label(format!("Queued commands: {}", self.campaign.simulation().queued_commands().len()));
                 ui.label(format!("Generic entities: {}", state.entities().entities().len()));
+                ui.label(format!("Galaxy seed: {}", self.galaxy_seed));
             });
             columns[1].group(|ui| {
                 ui.heading("Determinism");
@@ -946,6 +967,7 @@ impl Game {
                 ui.label(egui::RichText::new(&self.last_hash).monospace().color(Color32::from_rgb(117, 202, 145)));
                 ui.label("Seeded RNG • ordered commands • integer ticks");
                 ui.label("Checksum is diagnostic, not cryptographic.");
+                ui.label(format!("Simulation calendar: {}", self.campaign.simulation().calendar_date().map(|date| format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)).unwrap_or_else(|_| "unavailable".to_owned())));
             });
         });
         ui.add_space(10.0);
@@ -956,29 +978,49 @@ impl Game {
                     ui.label(egui::RichText::new(format!("✓ {name}")).color(Color32::from_rgb(117, 202, 145)));
                 }
             });
-            ui.label("The Campaign coordinator advances core commands, event evaluation and gameplay phases in a fixed order.");
+            ui.label("Campaign::advance_tick plans economy work, evaluates event triggers, applies core commands and commits enabled gameplay modules in a stable phase order.");
         });
         ui.add_space(10.0);
         ui.group(|ui| {
-            ui.heading("Engine features used by this example");
+            ui.horizontal(|ui| {
+                ui.heading("Engine component showcase");
+                if ui.button("Run all module probes").clicked() {
+                    self.run_engine_probes();
+                }
+            });
+            ui.label(egui::RichText::new("These probes run small isolated examples against real v1 crates. They do not mutate the active campaign.").size(10.0).color(Color32::GRAY));
+            for (name, detail) in &self.engine_probe_results {
+                ui.separator();
+                ui.label(egui::RichText::new(name).strong().color(Color32::from_rgb(125, 196, 255)));
+                ui.label(detail);
+            }
+            if self.engine_probe_results.is_empty() {
+                ui.label("No probes have been run yet.");
+            }
+        });
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.heading("What the live game composes");
             for feature in [
-                "MapGraph nodes, directed hyperlanes and deterministic shortest-path search",
-                "Typed commands, stable ordering, fixed-step clock and configurable calendar",
-                "Generic entities, tags and typed component fields",
-                "Campaign saves containing core simulation and gameplay state",
-                "Event catalog, trigger evaluation, pending choices and command-based effects",
-                "Economy production, population needs, research prerequisites and missions",
-                "Diplomacy relations and treaties; military stacks and movement",
-                "Renderer-neutral map snapshots and deterministic multi-worker utility scoring",
+                "moltke-core: commands, stable entity state, calendar, save format and canonical checksums",
+                "moltke-map: seeded grid generation and raster-to-region graph import",
+                "moltke-content: manifest validation, dependency resolution, virtual file overlays and system schedules",
+                "moltke-modding: isolated Lua VM, read-only snapshot and validated command bridge",
+                "moltke-runtime: registered Rust systems planned against one immutable snapshot",
+                "moltke-gameplay: economy, population, research, diplomacy, missions and military movement",
+                "moltke-events: trigger-driven decisions and deterministic command effects",
+                "moltke-ai: parallel utility scoring with stable tie-breaking",
+                "moltke-presentation: renderer-neutral map snapshots and tag-driven styling",
+                "moltke-net: peer tick barriers and state-hash checks (coordination primitive; no socket transport)",
             ] {
-                ui.label(format!("• {feature}"));
+                ui.label(egui::RichText::new(format!("• {feature}")).size(10.5));
             }
         });
         ui.add_space(10.0);
         ui.group(|ui| {
             ui.heading("Campaign persistence");
             ui.label(format!("Save file: {}", self.save_path));
-            ui.label("Use Save / Load in the top command deck. Campaign JSON includes the authoritative core state and optional gameplay modules.");
+            ui.label("Use Save / Load in the top command deck. The campaign JSON includes core simulation data, generated galaxy metadata and optional gameplay state.");
         });
     }
 
