@@ -178,6 +178,7 @@ impl Game {
             ("policy", ComponentValue::Text("Adaptive".to_owned())),
             ("research_bonus", ComponentValue::Integer(0)),
             ("industry_count", ComponentValue::Integer(0)),
+            ("colony_population", ComponentValue::Integer(0)),
         ] {
             push(CommandAction::SetComponentField {
                 entity_id: RIVAL_ENTITY,
@@ -452,10 +453,17 @@ impl Game {
     }
 
     fn rival_population(&self) -> u64 {
-        self.systems.iter()
+        let homeworld_population = self.systems.iter()
             .filter(|system| self.owner(system.id) == Some(RIVAL_ID))
             .map(|system| system.population)
-            .sum()
+            .sum::<u64>();
+        homeworld_population.saturating_add(self.rival_ai_int("colony_population").max(0) as u64)
+    }
+
+    fn player_fleet_count(&self) -> usize {
+        self.campaign.gameplay().military.stacks().values()
+            .filter(|stack| stack.owner == EMPIRE_ENTITY)
+            .count()
     }
 
     fn rival_fleet_count(&self) -> usize {
@@ -556,6 +564,42 @@ impl Game {
                 self.message = format!("Colony charter approved for {}. New production begins on the next campaign tick.", new_colony.name);
             }
             Err(error) => self.message = format!("Command rejected by Moltke: {error:?}"),
+        }
+    }
+
+    fn commission_player_fleet(&mut self) {
+        if self.resource_stock(0) < 10 || self.resource_stock(3) < 8 {
+            self.message = "Fleet construction requires 10 energy and 8 alloys.".to_owned();
+            return;
+        }
+        let home_system = self.systems.iter()
+            .find(|system| self.owner(system.id) == Some(EMPIRE_ID))
+            .map(|system| system.id)
+            .unwrap_or(1);
+        let graph = self.campaign.simulation().state().map_graph().clone();
+        let next_id = self.campaign.gameplay().military.stacks().keys()
+            .map(|id| id.0)
+            .max()
+            .unwrap_or(1)
+            .saturating_add(1);
+        let energy_stock = self.resource_stock(0) - 10;
+        let alloy_stock = self.resource_stock(3) - 8;
+        {
+            let resources = self.resource_ids.clone();
+            let economy = &mut self.campaign.gameplay_mut().economy;
+            economy.set_stock(EMPIRE_ENTITY, resources[0].clone(), energy_stock).expect("fleet energy reserve");
+            economy.set_stock(EMPIRE_ENTITY, resources[3].clone(), alloy_stock).expect("fleet alloy reserve");
+        }
+        match self.campaign.gameplay_mut().military.add_stack(UnitStack {
+            id: UnitStackId(next_id),
+            owner: EMPIRE_ENTITY,
+            location: moltke_core::NodeId(home_system),
+            strength: 10,
+            supply: 45,
+            movement_per_tick: 1,
+        }, &graph) {
+            Ok(()) => self.message = format!("New patrol fleet commissioned at {}.", self.system(home_system).name),
+            Err(error) => self.message = format!("Fleet construction failed: {error:?}"),
         }
     }
 
@@ -708,6 +752,7 @@ impl Game {
         let mut policy = "Adaptive";
         let mut next_research_bonus = self.rival_ai_int("research_bonus").max(0);
         let mut next_industry_count = self.rival_ai_int("industry_count").max(0);
+        let mut next_colony_population = self.rival_ai_int("colony_population").max(0);
         let mut queued = Vec::new();
 
         if let Some(target_text) = action_id.strip_prefix("colonize_") {
@@ -721,6 +766,7 @@ impl Game {
             });
             last_action = format!("Chartered a colony in {}", self.system(target).name);
             policy = "Expansionist";
+            next_colony_population = next_colony_population.saturating_add(1_200);
         } else {
             match action_id.as_str() {
                 "build_industry" => {
@@ -754,6 +800,7 @@ impl Game {
             ("policy", ComponentValue::Text(policy.to_owned())),
             ("research_bonus", ComponentValue::Integer(next_research_bonus)),
             ("industry_count", ComponentValue::Integer(next_industry_count)),
+            ("colony_population", ComponentValue::Integer(next_colony_population)),
         ] {
             queued.push(CommandAction::SetComponentField {
                 entity_id: RIVAL_ENTITY,
@@ -805,9 +852,6 @@ impl Game {
                         needs_per_1000: BTreeMap::from([(resources[2].clone(), 1)]),
                         ideology_bp: BTreeMap::from([("industrialist".to_owned(), 4_000), ("scientist".to_owned(), 6_000)]),
                     }).expect("unique rival colony population");
-                }
-                if let Some(system) = self.systems.iter_mut().find(|system| system.id == target) {
-                    system.population = 1_200;
                 }
             }
             "build_industry" => {
@@ -1280,7 +1324,7 @@ impl Game {
         });
     }
 
-    fn empire_view(&self, ui: &mut egui::Ui) {
+    fn empire_view(&mut self, ui: &mut egui::Ui) {
         ui.heading("THE TERRAN REPUBLIC");
         ui.label(egui::RichText::new("Empire administration • Economy • Population").color(Color32::from_rgb(145, 164, 189)));
         ui.add_space(10.0);
@@ -1322,14 +1366,37 @@ impl Game {
                 columns[0].heading("United Terran Republic");
                 columns[0].label(format!("{} systems", self.empire_system_count()));
                 columns[0].label(format!("{} population", format_population(self.empire_population())));
+                columns[0].label(format!("{} fleets", self.player_fleet_count()));
                 columns[0].label(format!("{} science / tick", self.systems.iter().filter(|system| self.owner(system.id) == Some(EMPIRE_ID)).map(|system| system.science).sum::<i64>()));
                 columns[1].heading("Helios Compact");
                 columns[1].label(format!("{} systems", self.rival_system_count()));
                 columns[1].label(format!("{} population", format_population(self.rival_population())));
                 columns[1].label(format!("{} fleets", self.rival_fleet_count()));
+                columns[1].label(format!("{} AI turns", self.rival_ai_turns()));
             });
             ui.label(format!("Helios policy: {} — {}", self.rival_ai_text("policy"), self.rival_ai_text("last_action")));
         });
+        ui.add_space(10.0);
+        let mut commission_fleet = false;
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Fleet command");
+                let enabled = self.resource_stock(0) >= 10 && self.resource_stock(3) >= 8;
+                if ui.add_enabled(enabled, egui::Button::new("Commission patrol fleet  •  10 E / 8 A")).clicked() {
+                    commission_fleet = true;
+                }
+            });
+            ui.label("New patrol groups enter service at your first controlled system. Science ship routes remain independently controlled from the galaxy inspector.");
+            ui.separator();
+            for stack in self.campaign.gameplay().military.stacks().values() {
+                let owner = if stack.owner == EMPIRE_ENTITY { "Terran Republic" } else { "Helios Compact" };
+                let location = self.system(stack.location.0).name;
+                ui.label(format!("Fleet #{}  •  {}  •  {}  •  strength {}  •  supply {}", stack.id.0, owner, location, stack.strength, stack.supply));
+            }
+        });
+        if commission_fleet {
+            self.commission_player_fleet();
+        }
     }
 
     fn research_view(&self, ui: &mut egui::Ui) {
@@ -1359,6 +1426,18 @@ impl Game {
         ui.group(|ui| {
             ui.heading("Research pipeline");
             ui.label("Research points are applied by the optional gameplay research module at each campaign tick.");
+            ui.separator();
+            ui.heading("Helios Compact research");
+            for (id, label) in [("helios_phase_array", "Phase Array"), ("helios_fabrication", "Advanced Fabrication")] {
+                let complete = self.campaign.gameplay().research.complete(RIVAL_ENTITY, id);
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(if complete { "COMPLETED" } else { "IN PROGRESS" }).color(if complete { Color32::from_rgb(117, 202, 145) } else { Color32::from_rgb(190, 157, 223) }));
+                    });
+                });
+            }
+            ui.label(format!("Helios science bonus from AI priorities: +{} RP / tick", self.rival_ai_int("research_bonus")));
             ui.label("Completion and prerequisite checks are part of the serialized gameplay state.");
         });
     }
