@@ -34,6 +34,7 @@ The example is intentionally excluded from the engine workspace. Its path depend
 - **Exploration:** plot a science-ship route using graph shortest-path search; the military module advances the saved movement order on campaign ticks.
 - **Diplomacy and rival AI:** the Helios Compact is a persistent autonomous empire with its own energy, minerals, food, alloys, populations, research tree and patrol fleets. Every third simulation tick it ranks expansion, industry, research, fleet construction and diplomatic outreach with `moltke-ai::rank_candidates`, then commits its selected directive through typed core commands. Its stockpiles and AI directives live in the campaign save.
 - **Missions:** a survey-the-frontier directive with progress.
+- **Fleet command:** inspect all Terran and Helios patrol groups, compare strength and supply, and commission new Terran patrol fleets from the Empire screen.
 - **Anomaly events:** a tick-triggered event with two choices. Choice effects are queued as typed simulation commands.
 - **AI systems:** the player-facing multi-worker advisor ranks colony targets, while the rival runs a separate deterministic decision loop with utility-scored strategic priorities, persistent policy / decision metadata and independent economy and research progression.
 - **Campaign controls:** pause/resume, single-tick stepping, variable tick speed, save/load JSON, and a live canonical state checksum.
