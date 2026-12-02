@@ -1,0 +1,20 @@
+[package]
+name = "stellar-dominion"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+moltke-core = { path = "../../crates/moltke-core" }
+moltke-events = { path = "../../crates/moltke-events" }
+moltke-gameplay = { path = "../../crates/moltke-gameplay" }
+moltke-presentation = { path = "../../crates/moltke-presentation" }
+moltke-ai = { path = "../../crates/moltke-ai" }
+moltke-map = { path = "../../crates/moltke-map" }
+moltke-content = { path = "../../crates/moltke-content" }
+moltke-modding = { path = "../../crates/moltke-modding" }
+moltke-runtime = { path = "../../crates/moltke-runtime" }
+moltke-net = { path = "../../crates/moltke-net" }
+toml = "0.8"

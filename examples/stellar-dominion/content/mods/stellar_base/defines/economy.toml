@@ -1,0 +1,5 @@
+energy_income = 5
+mineral_income = 4
+food_income = 12
+alloy_cost_energy = 3
+alloy_cost_minerals = 2
