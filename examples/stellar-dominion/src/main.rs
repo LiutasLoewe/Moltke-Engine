@@ -203,17 +203,19 @@ impl Game {
         gameplay.economy.set_stock(EMPIRE_ENTITY, minerals.clone(), 100).expect("initial minerals");
         gameplay.economy.set_stock(EMPIRE_ENTITY, food.clone(), 120).expect("initial food");
         gameplay.economy.set_stock(EMPIRE_ENTITY, alloys.clone(), 18).expect("initial alloys");
-        gameplay.economy.add_production_rule(ProductionRule {
-            id: 1,
-            owner: EMPIRE_ENTITY,
-            max_cycles_per_tick: 1,
-            inputs: BTreeMap::new(),
-            outputs: BTreeMap::from([
-                (energy.clone(), 5),
-                (minerals.clone(), 4),
-                (food.clone(), 15),
-            ]),
-        }).expect("valid resource production rule");
+        for system in systems.iter().filter(|system| matches!(system.id, 1 | 5)) {
+            gameplay.economy.add_production_rule(ProductionRule {
+                id: 100 + u64::from(system.id),
+                owner: EMPIRE_ENTITY,
+                max_cycles_per_tick: 1,
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::from([
+                    (energy.clone(), u32::try_from(system.energy).expect("positive system energy")),
+                    (minerals.clone(), u32::try_from(system.minerals).expect("positive system minerals")),
+                    (food.clone(), 8),
+                ]),
+            }).expect("valid home-system production rule");
+        }
         gameplay.economy.add_production_rule(ProductionRule {
             id: 2,
             owner: EMPIRE_ENTITY,
@@ -397,10 +399,26 @@ impl Game {
                 self.sequence += 1;
                 let energy = self.resource_stock(0) - 10;
                 let minerals = self.resource_stock(1) - 15;
+                let new_colony = self.system(target).clone();
                 let economy = &mut self.campaign.gameplay_mut().economy;
                 economy.set_stock(EMPIRE_ENTITY, self.resource_ids[0].clone(), energy).expect("non-negative energy");
                 economy.set_stock(EMPIRE_ENTITY, self.resource_ids[1].clone(), minerals).expect("non-negative minerals");
-                self.message = format!("Colony charter approved for {}. Ownership changes on the next simulation tick.", self.system(target).name);
+                let rule = ProductionRule {
+                    id: 100 + u64::from(target),
+                    owner: EMPIRE_ENTITY,
+                    max_cycles_per_tick: 1,
+                    inputs: BTreeMap::new(),
+                    outputs: BTreeMap::from([
+                        (self.resource_ids[0].clone(), u32::try_from(new_colony.energy).expect("positive system energy")),
+                        (self.resource_ids[1].clone(), u32::try_from(new_colony.minerals).expect("positive system minerals")),
+                        (self.resource_ids[2].clone(), 4),
+                    ]),
+                };
+                if let Err(error) = economy.add_production_rule(rule) {
+                    self.message = format!("Colony command queued, but production rule failed: {error:?}");
+                    return;
+                }
+                self.message = format!("Colony charter approved for {}. New production begins on the next campaign tick.", new_colony.name);
             }
             Err(error) => self.message = format!("Command rejected by Moltke: {error:?}"),
         }
