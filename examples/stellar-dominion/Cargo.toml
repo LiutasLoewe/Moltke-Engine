@@ -1,0 +1,10 @@
+[package]
+name = "stellar-dominion"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+moltke-core = { path = "../../../crates/moltke-core" }
