@@ -748,44 +748,48 @@ impl Game {
 
         let action_id = best.action_id.clone();
         let score = best.score.raw();
-        let mut last_action = String::new();
-        let mut policy = "Adaptive";
         let mut next_research_bonus = self.rival_ai_int("research_bonus").max(0);
         let mut next_industry_count = self.rival_ai_int("industry_count").max(0);
         let mut next_colony_population = self.rival_ai_int("colony_population").max(0);
         let mut queued = Vec::new();
 
-        if let Some(target_text) = action_id.strip_prefix("colonize_") {
+        let (last_action, policy) = if let Some(target_text) = action_id.strip_prefix("colonize_") {
             let Ok(target) = target_text.parse::<u32>() else { return; };
             if !self.can_empire_colonize(RIVAL_ID, RIVAL_ENTITY, target) {
                 return;
             }
-            last_action = format!("Chartered a colony in {}", self.system(target).name);
-            policy = "Expansionist";
             next_colony_population = next_colony_population.saturating_add(1_200);
+            (
+                format!("Chartered a colony in {}", self.system(target).name),
+                "Expansionist",
+            )
         } else {
             match action_id.as_str() {
                 "build_industry" => {
-                    last_action = "Commissioned a new industrial production line".to_owned();
-                    policy = "Industrialist";
                     next_industry_count = next_industry_count.saturating_add(1);
+                    (
+                        "Commissioned a new industrial production line".to_owned(),
+                        "Industrialist",
+                    )
                 }
                 "research_focus" => {
-                    last_action = "Redirected resources toward advanced research".to_owned();
-                    policy = "Scientific";
                     next_research_bonus = (next_research_bonus + 2).min(8);
+                    (
+                        "Redirected resources toward advanced research".to_owned(),
+                        "Scientific",
+                    )
                 }
-                "commission_fleet" => {
-                    last_action = "Commissioned a new patrol fleet".to_owned();
-                    policy = "Militarist";
-                }
-                "diplomatic_outreach" => {
-                    last_action = "Opened a new diplomatic channel with the Republic".to_owned();
-                    policy = "Diplomatic";
-                }
+                "commission_fleet" => (
+                    "Commissioned a new patrol fleet".to_owned(),
+                    "Militarist",
+                ),
+                "diplomatic_outreach" => (
+                    "Opened a new diplomatic channel with the Republic".to_owned(),
+                    "Diplomatic",
+                ),
                 _ => return,
             }
-        }
+        };
 
         // Commit the actual top-ranked command, not just its diagnostic action ID.
         queued.push(best.command.clone());
@@ -1123,7 +1127,8 @@ impl Game {
                 self.resource_chip(ui, "ALLOYS", self.resource_stock(3), Color32::from_rgb(190, 157, 223));
                 ui.separator();
                 let mut paused = self.clock.is_paused();
-                if ui.toggle_value(&mut paused, if paused { "▶ Resume" } else { "Ⅱ Pause" }).changed() {
+                let pause_label = if paused { "▶ Resume" } else { "Ⅱ Pause" };
+                if ui.toggle_value(&mut paused, pause_label).changed() {
                     self.clock.set_paused(paused);
                 }
                 if ui.button("＋ Tick").clicked() { self.advance_tick(); }
@@ -1239,8 +1244,8 @@ impl Game {
         for edge in &snapshot.edges {
             if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
                 let selected_lane = edge.from.0 == self.selected_system || edge.to.0 == self.selected_system;
-                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 5.0 } else { 2.0 }, Color32::from_rgba_unmultiplied(67, 140, 191, if selected_lane { 55 } else { 32 })));
-                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 1.8 } else { 1.0 }, if selected_lane { Color32::from_rgb(88, 183, 234) } else { Color32::from_rgb(62, 91, 124) }));
+                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 5.0_f32 } else { 2.0_f32 }, Color32::from_rgba_unmultiplied(67, 140, 191, if selected_lane { 55 } else { 32 })));
+                painter.line_segment([*from, *to], Stroke::new(if selected_lane { 1.8_f32 } else { 1.0_f32 }, if selected_lane { Color32::from_rgb(88, 183, 234) } else { Color32::from_rgb(62, 91, 124) }));
             }
         }
 
@@ -1254,7 +1259,7 @@ impl Game {
                 painter.circle_filled(*position, 25.0, Color32::from_rgba_unmultiplied(75, 171, 239, 35));
             }
             painter.circle_filled(*position, if selected { 11.0 } else { 8.0 }, color);
-            painter.circle_stroke(*position, if selected { 14.0 } else { 10.0 }, Stroke::new(if selected { 2.5 } else { 1.2 }, if selected { Color32::from_rgb(255, 225, 148) } else { Color32::from_rgb(205, 224, 242) }));
+            painter.circle_stroke(*position, if selected { 14.0 } else { 10.0 }, Stroke::new(if selected { 2.5_f32 } else { 1.2_f32 }, if selected { Color32::from_rgb(255, 225, 148) } else { Color32::from_rgb(205, 224, 242) }));
             painter.text(*position + Vec2::new(0.0, 19.0), Align2::CENTER_TOP, &node.key, egui::FontId::proportional(if selected { 12.5 } else { 10.5 }), if selected { Color32::WHITE } else { Color32::from_rgb(177, 194, 214) });
             let hit = Rect::from_center_size(*position, Vec2::splat(34.0));
             let response = ui.interact(hit, Id::new(("star_system", id)), Sense::click());
@@ -1307,7 +1312,7 @@ impl Game {
             } else if self.owner(system.id) == Some(EMPIRE_ID) {
                 ui.label(egui::RichText::new("✓ Under Terran administration").color(Color32::from_rgb(117, 202, 145)));
             }
-            if ui.button("Plot science-ship route").min_size(Vec2::new(ui.available_width(), 30.0)).clicked() {
+            if ui.add_sized(Vec2::new(ui.available_width(), 30.0), egui::Button::new("Plot science-ship route")).clicked() {
                 self.send_scout();
             }
             if let Some(stack) = self.campaign.gameplay().military.stacks().get(&SCOUT_ID) {
