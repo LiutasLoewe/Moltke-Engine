@@ -1296,61 +1296,34 @@ fn run_raster_import_probe() -> Result<String, String> {
 }
 
 fn run_content_probe() -> Result<String, String> {
-    let manifest = GameManifest {
-        id: "stellar_dominion".to_owned(),
-        version: "0.2.0".to_owned(),
-        base_locale: "en".to_owned(),
-        modules: vec!["economy".to_owned(), "research".to_owned(), "diplomacy".to_owned()],
-    };
+    let content_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("content");
+    let game_manifest_source = std::fs::read_to_string(content_root.join("game.toml"))
+        .map_err(|error| error.to_string())?;
+    let manifest: GameManifest = toml::from_str(&game_manifest_source)
+        .map_err(|error| error.to_string())?;
     manifest.validate().map_err(|error| format!("{error:?}"))?;
 
-    let manifests = vec![
-        ModManifest {
-            id: "stellar_base".to_owned(),
-            version: "1.0.0".to_owned(),
-            dependencies: Vec::new(),
-            engine_compatibility: Some("moltke-v1".to_owned()),
-        },
-        ModManifest {
-            id: "stellar_balance".to_owned(),
-            version: "1.0.0".to_owned(),
-            dependencies: vec!["stellar_base".to_owned()],
-            engine_compatibility: Some("moltke-v1".to_owned()),
-        },
-    ];
+    let mut manifests = Vec::new();
+    for package_id in ["stellar_base", "stellar_balance"] {
+        let path = content_root.join("mods").join(package_id).join("manifest.toml");
+        let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let package: ModManifest = toml::from_str(&source)
+            .map_err(|error| error.to_string())?;
+        manifests.push(package);
+    }
     let order = resolve_mod_order(&manifests, &["stellar_balance".to_owned()])
         .map_err(|error| format!("{error:?}"))?;
 
     let mut vfs = VirtualFileSystem::default();
     for package in &order {
-        let files = match package.id.as_str() {
-            "stellar_base" => vec![ContentFile {
-                path: "defines/economy.toml".to_owned(),
-                bytes: b"energy_income = 5\nmineral_income = 4\n".to_vec(),
-            }],
-            "stellar_balance" => vec![ContentFile {
-                path: "defines/economy.toml".to_owned(),
-                bytes: b"energy_income = 6\nmineral_income = 5\n".to_vec(),
-            }],
-            _ => Vec::new(),
-        };
-        vfs.mount(package.id.clone(), files)
+        let package_dir = content_root.join("mods").join(&package.id);
+        vfs.mount_directory(package.id.clone(), package_dir)
             .map_err(|error| format!("{error:?}"))?;
     }
-    let schedule_toml = r#"
-[[systems]]
-id = "events.evaluate"
-phase = "events"
-enabled_by_default = true
-after = []
 
-[[systems]]
-id = "economy.monthly"
-phase = "gameplay"
-enabled_by_default = true
-after = ["events.evaluate"]
-"#;
-    let registry = SystemRegistry::from_toml("systems.toml", schedule_toml)
+    let schedule_toml = std::fs::read_to_string(content_root.join("systems.toml"))
+        .map_err(|error| error.to_string())?;
+    let registry = SystemRegistry::from_toml("systems.toml", &schedule_toml)
         .map_err(|error| format!("{error:?}"))?;
     let effective = vfs.read_text("defines/economy.toml")
         .map_err(|error| format!("{error:?}"))?
@@ -1359,7 +1332,7 @@ after = ["events.evaluate"]
     let ordered_mods = order.iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
     let scheduled = registry.schedule().iter().map(|item| item.id.as_str()).collect::<Vec<_>>().join(" → ");
     Ok(format!(
-        "manifest valid; mod order [{ordered_mods}]; {} mounted file(s), {} override(s); schedule [{scheduled}]; content fingerprint {fingerprint}; effective data: {}",
+        "game manifest valid; mod order [{ordered_mods}]; {} mounted files, {} override(s); schedule [{scheduled}]; content fingerprint {fingerprint}; effective data: {}",
         vfs.files().count(),
         vfs.overrides().len(),
         effective.trim().replace('\n', ", "),
@@ -1370,23 +1343,14 @@ fn run_lua_probe() -> Result<String, String> {
     let sandbox = LuaSandbox::new(4_194_304)
         .map_err(|error| error.to_string())?;
     let mut simulation = Simulation::new(0x1A_2B_3C);
+    let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts/species_bootstrap.lua");
+    let script = std::fs::read_to_string(script_path)
+        .map_err(|error| error.to_string())?;
     let commands = sandbox.execute_commands(
         "species_bootstrap.lua",
-        r#"
-return {
-    { kind = "create_entity", entity_id = 501 },
-    { kind = "add_entity_tag", entity_id = 501, tag = "scripted_species" },
-    {
-        kind = "set_component_field",
-        entity_id = 501,
-        component = "identity",
-        field = "name",
-        value_kind = "text",
-        value = "Luminari",
-    },
-}
-"#,
-        &simulation,
+        &script,
+
         PlayerId(77),
         10,
         50_000,
