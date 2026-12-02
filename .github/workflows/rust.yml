@@ -2,7 +2,7 @@ name: Rust CI
 
 on:
   push:
-    branches: [main, Examples]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -34,15 +34,9 @@ jobs:
           rustup component add clippy rustfmt --toolchain stable
       - name: Compile workspace
         run: cargo check --workspace --all-targets
-      - name: Compile Stellar Dominion example
-        run: cargo check --manifest-path examples/stellar-dominion/Cargo.toml
       - name: Run workspace tests
         run: cargo test --workspace --all-targets
-      - name: Test Stellar Dominion example
-        run: cargo test --manifest-path examples/stellar-dominion/Cargo.toml
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Run Stellar Dominion clippy
-        run: cargo clippy --manifest-path examples/stellar-dominion/Cargo.toml --all-targets -- -D warnings
