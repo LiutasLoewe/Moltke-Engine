@@ -98,7 +98,7 @@ jobs:
           --archive "${{ matrix.archive }}"
           --output-dir dist
       - name: Upload platform bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moltke-release-${{ matrix.platform }}
           path: dist/*
