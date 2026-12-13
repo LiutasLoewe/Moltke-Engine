@@ -243,8 +243,12 @@ impl PlanetModifier {
             Self::VolcanicInstability => "Frequent eruptions make construction difficult.",
             Self::ToxicWeather => "Reactive atmospheric compounds create dangerous weather.",
             Self::LowGravity => "Low surface gravity changes construction and logistics.",
-            Self::StrongMagnetosphere => "A strong magnetic field shields the surface from radiation.",
-            Self::GeothermalPlumes => "Accessible geothermal activity offers an energy opportunity.",
+            Self::StrongMagnetosphere => {
+                "A strong magnetic field shields the surface from radiation."
+            },
+            Self::GeothermalPlumes => {
+                "Accessible geothermal activity offers an energy opportunity."
+            },
         }
     }
 }
@@ -362,10 +366,7 @@ impl Galaxy {
                     id: NodeId(system_number),
                     key: format!("system_{system_number:04}"),
                     position: Some(position),
-                    tags: BTreeSet::from([
-                        "star_system".to_owned(),
-                        star_class.tag().to_owned(),
-                    ]),
+                    tags: BTreeSet::from(["star_system".to_owned(), star_class.tag().to_owned()]),
                 })
                 .map_err(GalaxyError::Graph)?;
 
@@ -407,8 +408,7 @@ impl Galaxy {
                         planet_name,
                         MOON_SUFFIXES[moon_index.min(MOON_SUFFIXES.len() - 1)]
                     );
-                    let moon_distance =
-                        12_i64 + moon_index as i64 * 9 + random_signed(&mut rng, 2);
+                    let moon_distance = 12_i64 + moon_index as i64 * 9 + random_signed(&mut rng, 2);
                     moons.push(Moon {
                         id: moon_id,
                         name: moon_name,
