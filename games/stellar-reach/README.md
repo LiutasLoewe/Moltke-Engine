@@ -2,13 +2,22 @@
 
 Stellar Reach is an original science-fiction grand-strategy game built on the Moltke Engine.
 
-The game is a separate Cargo package in the Moltke workspace. It reuses Moltke's deterministic simulation, event, and gameplay foundations while keeping game-specific rules, content, and presentation inside this directory.
+The game is a separate Cargo package in the Moltke workspace. It reuses Moltke's deterministic simulation, event, graph, and gameplay foundations while keeping game-specific rules, content, and presentation inside this directory.
 
 ## Current development state
 
-The first milestone establishes a runnable desktop application and a small campaign session backed by Moltke's `Campaign` simulation. The current UI can create a seeded new campaign and advance the simulation by one tick.
+The desktop application starts a seeded campaign backed by Moltke's `Campaign` simulation. The first galaxy milestone is implemented:
 
-Galaxy generation, empires, species, planets, economy content, research trees, fleets, and diplomacy UI are planned follow-up milestones. They are not represented as implemented features yet.
+- 80 procedurally generated star systems by default.
+- Deterministic system positions, star classes, and planetary bodies from the campaign seed.
+- One to six generated planets per star system, with basic planet types and habitability.
+- A connected, bidirectional hyperlane network represented by Moltke's `MapGraph`.
+- A galaxy map that renders stars and hyperlanes and shows system details on hover.
+- Campaign tick controls and a seed field for generating another galaxy.
+
+The galaxy generator accepts 8 to 512 systems and has tests for deterministic generation, distinct seeds, graph connectivity, and valid planet identifiers.
+
+Empires, species gameplay, colonization, detailed planetary population, economy content, research trees, ship design, full diplomacy, and campaign AI remain planned work.
 
 ## Build and run
 
@@ -22,4 +31,10 @@ Run the game package tests:
 
 ```sh
 cargo test -p stellar-reach
+```
+
+Build only the desktop game:
+
+```sh
+cargo build -p stellar-reach
 ```
