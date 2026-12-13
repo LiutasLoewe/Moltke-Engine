@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::GameSession;
+use crate::{GameSession, Galaxy, StarClass};
 
 /// Initial desktop shell for Stellar Reach.
 pub struct StellarReachApp {
@@ -23,15 +23,13 @@ impl eframe::App for StellarReachApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(context, |ui| {
             ui.vertical_centered(|ui| {
-                ui.add_space(28.0);
+                ui.add_space(20.0);
                 ui.heading(egui::RichText::new("STELLAR REACH").size(34.0).strong());
                 ui.label("An original sci-fi grand-strategy game powered by Moltke Engine");
-                ui.add_space(12.0);
+                ui.add_space(10.0);
             });
 
             ui.separator();
-            ui.add_space(8.0);
-
             ui.heading("Campaign");
             ui.horizontal(|ui| {
                 ui.label("Galaxy seed:");
@@ -58,6 +56,12 @@ impl eframe::App for StellarReachApp {
                     "Simulation tick: {}",
                     self.session.current_tick().0
                 ));
+                ui.separator();
+                ui.label(format!(
+                    "{} systems · {} planets",
+                    self.session.galaxy().systems().len(),
+                    self.session.galaxy().total_planets()
+                ));
             });
 
             if ui.button("Advance one simulation tick").clicked() {
@@ -72,16 +76,114 @@ impl eframe::App for StellarReachApp {
                 }
             }
 
-            ui.add_space(8.0);
             ui.label(&self.status_message);
+            ui.add_space(8.0);
+            ui.heading("Galaxy map");
+            draw_galaxy_map(ui, self.session.galaxy());
 
-            ui.add_space(20.0);
-            ui.separator();
             ui.label(
-                egui::RichText::new("Development build · Phase 1: project foundation")
-                    .small()
-                    .weak(),
+                egui::RichText::new(
+                    "Milestone 2 · Seeded star systems and hyperlane network",
+                )
+                .small()
+                .weak(),
             );
         });
     }
+}
+
+fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
+    let desired_size = egui::vec2(ui.available_width(), 430.0);
+    let (response, painter) =
+        ui.allocate_painter(desired_size, egui::Sense::hover());
+    let rect = response.rect;
+    painter.rect_filled(
+        rect,
+        egui::CornerRadius::ZERO,
+        egui::Color32::from_rgb(7, 11, 24),
+    );
+
+    let max_extent = galaxy
+        .graph()
+        .nodes()
+        .values()
+        .filter_map(|node| node.position)
+        .map(|position| position.x.abs().max(position.y.abs()))
+        .max()
+        .unwrap_or(1) as f32;
+    let scale = ((rect.width().min(rect.height()) - 36.0) * 0.46) / max_extent.max(1.0);
+    let center = rect.center();
+
+    let to_screen = |position: moltke_core::Position3| {
+        egui::pos2(
+            center.x + position.x as f32 * scale,
+            center.y - position.y as f32 * scale,
+        )
+    };
+
+    for edge in galaxy.graph().edges().values() {
+        let Some(from) = galaxy.graph().nodes().get(&edge.from) else {
+            continue;
+        };
+        let Some(to) = galaxy.graph().nodes().get(&edge.to) else {
+            continue;
+        };
+        let (Some(from_position), Some(to_position)) = (from.position, to.position) else {
+            continue;
+        };
+        painter.line_segment(
+            [to_screen(from_position), to_screen(to_position)],
+            egui::Stroke::new(0.8, egui::Color32::from_rgb(43, 62, 91)),
+        );
+    }
+
+    for system in galaxy.systems() {
+        let Some(node) = galaxy.graph().nodes().get(&system.id) else {
+            continue;
+        };
+        let Some(position) = node.position else {
+            continue;
+        };
+        let [red, green, blue] = system.star_class.rgb();
+        let color = egui::Color32::from_rgb(red, green, blue);
+        painter.circle_filled(to_screen(position), 3.1, color);
+        painter.circle_stroke(
+            to_screen(position),
+            4.8,
+            egui::Stroke::new(0.7, egui::Color32::from_rgb(92, 111, 145)),
+        );
+    }
+
+    let mut hovered_system: Option<(&crate::StarSystem, f32)> = None;
+    if let Some(pointer) = response.hover_pos() {
+        for system in galaxy.systems() {
+            let Some(position) = galaxy
+                .graph()
+                .nodes()
+                .get(&system.id)
+                .and_then(|node| node.position)
+            else {
+                continue;
+            };
+            let distance = pointer.distance(to_screen(position));
+            if distance <= 9.0
+                && hovered_system.is_none_or(|(_, closest_distance)| distance < closest_distance)
+            {
+                hovered_system = Some((system, distance));
+            }
+        }
+    }
+
+    if let Some((system, _)) = hovered_system {
+        response.on_hover_text(format!(
+            "{} · {} · {} planets",
+            system.name,
+            star_class_name(system.star_class),
+            system.planets.len()
+        ));
+    }
+}
+
+fn star_class_name(star_class: StarClass) -> &'static str {
+    star_class.label()
 }

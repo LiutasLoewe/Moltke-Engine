@@ -4,9 +4,12 @@ use moltke_core::{Simulation, Tick};
 use moltke_events::{EventCatalog, EventEngine};
 use moltke_gameplay::{Campaign, GameplayState};
 
+use crate::galaxy::{DEFAULT_SYSTEM_COUNT, Galaxy};
+
 /// One playable campaign session backed by Moltke's authoritative simulation.
 pub struct GameSession {
     seed: u64,
+    galaxy: Galaxy,
     campaign: Campaign,
     events: EventCatalog,
 }
@@ -15,6 +18,8 @@ impl GameSession {
     pub fn new(seed: u64) -> Self {
         Self {
             seed,
+            galaxy: Galaxy::generate(seed, DEFAULT_SYSTEM_COUNT)
+                .expect("default galaxy configuration is valid"),
             campaign: Campaign::new(Simulation::new(seed), GameplayState::default()),
             events: EventCatalog::default(),
         }
@@ -22,6 +27,10 @@ impl GameSession {
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    pub fn galaxy(&self) -> &Galaxy {
+        &self.galaxy
     }
 
     pub fn current_tick(&self) -> Tick {
@@ -51,6 +60,7 @@ mod tests {
         let mut session = GameSession::new(42);
         assert_eq!(session.seed(), 42);
         assert_eq!(session.current_tick(), Tick(0));
+        assert_eq!(session.galaxy().systems().len(), DEFAULT_SYSTEM_COUNT);
 
         let advanced_to = session
             .advance_tick()
@@ -68,5 +78,6 @@ mod tests {
 
         assert_eq!(session.seed(), 99);
         assert_eq!(session.current_tick(), Tick(0));
+        assert_eq!(session.galaxy().seed(), 99);
     }
 }
