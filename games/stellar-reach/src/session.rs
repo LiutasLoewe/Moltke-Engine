@@ -52,7 +52,9 @@ mod tests {
         assert_eq!(session.seed(), 42);
         assert_eq!(session.current_tick(), Tick(0));
 
-        let advanced_to = session.advance_tick().expect("campaign tick should succeed");
+        let advanced_to = session
+            .advance_tick()
+            .expect("campaign tick should succeed");
         assert_eq!(advanced_to, Tick(1));
         assert_eq!(session.current_tick(), Tick(1));
     }

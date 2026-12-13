@@ -54,7 +54,10 @@ impl eframe::App for StellarReachApp {
             ui.horizontal(|ui| {
                 ui.label(format!("Seed: {}", self.session.seed()));
                 ui.separator();
-                ui.label(format!("Simulation tick: {}", self.session.current_tick().0));
+                ui.label(format!(
+                    "Simulation tick: {}",
+                    self.session.current_tick().0
+                ));
             });
 
             if ui.button("Advance one simulation tick").clicked() {
@@ -75,11 +78,9 @@ impl eframe::App for StellarReachApp {
             ui.add_space(20.0);
             ui.separator();
             ui.label(
-                egui::RichText::new(
-                    "Development build · Phase 1: project foundation",
-                )
-                .small()
-                .weak(),
+                egui::RichText::new("Development build · Phase 1: project foundation")
+                    .small()
+                    .weak(),
             );
         });
     }
