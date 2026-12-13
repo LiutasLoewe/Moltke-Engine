@@ -553,7 +553,7 @@ fn spiral_point(
     }
 
     let arm = random_range(rng, arms);
-    let radial_fraction = 0.10 + random_unit(rng) * 0.88;
+    let radial_fraction = 0.10 + random_unit(rng).sqrt() * 0.88;
     let radius = GALAXY_RADIUS * radial_fraction;
     let arm_offset = (arm as f64 / arms as f64) * std::f64::consts::TAU;
     let winding = winding_turns * std::f64::consts::TAU * radial_fraction;
@@ -576,30 +576,30 @@ fn sample_position(rng: &mut DeterministicRng, shape: GalaxyShape) -> Position3 
                 polar_point(radius, random_angle(rng))
             }
         }
-        GalaxyShape::Spiral2 => spiral_point(rng, 2, 2.6, 0.105, 16),
-        GalaxyShape::Spiral3 => spiral_point(rng, 3, 2.7, 0.080, 16),
-        GalaxyShape::Spiral4 => spiral_point(rng, 4, 2.8, 0.065, 17),
-        GalaxyShape::Spiral6 => spiral_point(rng, 6, 2.9, 0.048, 18),
+        GalaxyShape::Spiral2 => spiral_point(rng, 2, 2.6, 0.28, 50),
+        GalaxyShape::Spiral3 => spiral_point(rng, 3, 2.7, 0.23, 45),
+        GalaxyShape::Spiral4 => spiral_point(rng, 4, 2.8, 0.20, 45),
+        GalaxyShape::Spiral6 => spiral_point(rng, 6, 2.9, 0.15, 40),
         GalaxyShape::BarredSpiral => {
             if random_range(rng, 100) < 30 {
                 let bar_x = (random_unit(rng) * 2.0 - 1.0) * GALAXY_RADIUS * 0.34;
-                let bar_y = (random_unit(rng) * 2.0 - 1.0) * GALAXY_RADIUS * 0.075;
+                let bar_y = (random_unit(rng) * 2.0 - 1.0) * GALAXY_RADIUS * 0.18;
                 let (sin, cos) = 0.28_f64.sin_cos();
                 (bar_x * cos - bar_y * sin, bar_x * sin + bar_y * cos)
             } else {
-                spiral_point(rng, 2, 2.5, 0.13, 8)
+                spiral_point(rng, 2, 2.5, 0.28, 50)
             }
         }
         GalaxyShape::Starburst => {
-            if random_range(rng, 100) < 18 {
+            if random_range(rng, 100) < 30 {
                 random_disk_point(rng)
             } else {
                 let arm = random_range(rng, 3);
-                let radial_fraction = 0.12 + random_unit(rng) * 0.86;
+                let radial_fraction = 0.12 + random_unit(rng).sqrt() * 0.86;
                 let radius = GALAXY_RADIUS * radial_fraction;
                 let angle = arm as f64 * std::f64::consts::TAU / 3.0
                     + radial_fraction * 0.55
-                    + (random_unit(rng) * 2.0 - 1.0) * 0.035;
+                    + (random_unit(rng) * 2.0 - 1.0) * 0.18;
                 polar_point(radius, angle)
             }
         }
@@ -608,17 +608,17 @@ fn sample_position(rng: &mut DeterministicRng, shape: GalaxyShape) -> Position3 
                 let radius = GALAXY_RADIUS * (0.78 + (random_unit(rng) - 0.5) * 0.16);
                 polar_point(radius, random_angle(rng))
             } else {
-                spiral_point(rng, 3, 2.1, 0.07, 8)
+                spiral_point(rng, 3, 2.1, 0.22, 45)
             }
         }
         GalaxyShape::Spoked => {
-            if random_range(rng, 100) < 14 {
+            if random_range(rng, 100) < 35 {
                 random_disk_point(rng)
             } else {
                 let spoke = random_range(rng, 6);
-                let radius = GALAXY_RADIUS * (0.08 + random_unit(rng) * 0.90);
+                let radius = GALAXY_RADIUS * (0.08 + random_unit(rng).sqrt() * 0.90);
                 let base_angle = spoke as f64 * std::f64::consts::TAU / 6.0;
-                let noise = (random_unit(rng) * 2.0 - 1.0) * 0.045;
+                let noise = (random_unit(rng) * 2.0 - 1.0) * 0.16;
                 polar_point(radius, base_angle + noise)
             }
         }
@@ -1092,19 +1092,21 @@ mod tests {
     }
 
     #[test]
-    fn maximum_system_count_generates_a_valid_connected_galaxy() {
-        let galaxy = Galaxy::generate_with_shape(2026, MAX_SYSTEM_COUNT, GalaxyShape::Spiral4)
-            .expect("maximum size is supported");
-        assert_eq!(galaxy.systems().len(), MAX_SYSTEM_COUNT);
-        assert!(galaxy.total_planets() >= MAX_SYSTEM_COUNT * 2);
-        assert!(galaxy.graph().edges().len() >= (MAX_SYSTEM_COUNT - 1) * 2);
-        galaxy.graph().validate().expect("large graph is valid");
+    fn maximum_system_count_generates_valid_galaxies_for_every_shape() {
+        for shape in GalaxyShape::ALL {
+            let galaxy = Galaxy::generate_with_shape(2026, MAX_SYSTEM_COUNT, shape)
+                .unwrap_or_else(|error| panic!("{shape:?} maximum-size generation failed: {error}"));
+            assert_eq!(galaxy.systems().len(), MAX_SYSTEM_COUNT);
+            assert!(galaxy.total_planets() >= MAX_SYSTEM_COUNT * 2);
+            assert!(galaxy.graph().edges().len() >= (MAX_SYSTEM_COUNT - 1) * 2);
+            galaxy.graph().validate().expect("large graph is valid");
 
-        let path = galaxy
-            .graph()
-            .shortest_path(NodeId(1), NodeId(MAX_SYSTEM_COUNT as u32), &BTreeMap::new())
-            .expect("large graph search succeeds");
-        assert!(path.is_some(), "last system must be reachable");
+            let path = galaxy
+                .graph()
+                .shortest_path(NodeId(1), NodeId(MAX_SYSTEM_COUNT as u32), &BTreeMap::new())
+                .expect("large graph search succeeds");
+            assert!(path.is_some(), "{shape:?} last system must be reachable");
+        }
     }
 
     #[test]
