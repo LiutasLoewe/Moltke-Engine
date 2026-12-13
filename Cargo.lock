@@ -1454,6 +1454,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellar-reach"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "moltke-core",
+ "moltke-events",
+ "moltke-gameplay",
+]
+
+[[package]]
 name = "naga"
 version = "24.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

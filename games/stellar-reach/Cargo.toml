@@ -1,0 +1,13 @@
+[package]
+name = "stellar-reach"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "An original sci-fi grand-strategy game built on Moltke Engine"
+
+[dependencies]
+eframe.workspace = true
+moltke-core = { path = "../../crates/moltke-core" }
+moltke-events = { path = "../../crates/moltke-events" }
+moltke-gameplay = { path = "../../crates/moltke-gameplay" }

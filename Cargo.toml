@@ -12,6 +12,7 @@ members = [
     "crates/moltke-runtime",
     "crates/moltke-net",
     "crates/moltke-app",
+    "games/stellar-reach",
 ]
 
 [workspace.package]
