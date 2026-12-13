@@ -11,9 +11,7 @@ pub const MIN_SYSTEM_SPACING: i64 = 20;
 
 const GALAXY_RADIUS: f64 = 1_000.0;
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
-const PLANET_ROMAN_NUMERALS: [&str; 8] = [
-    "I", "II", "III", "IV", "V", "VI", "VII", "VIII",
-];
+const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
 const MOON_SUFFIXES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +56,6 @@ impl GalaxyShape {
             Self::Spoked => "Spoked",
         }
     }
-
 }
 
 impl Default for GalaxyShape {
@@ -236,7 +233,9 @@ impl PlanetModifier {
     pub fn description(self) -> &'static str {
         match self {
             Self::RichMineralSeams => "Unusually accessible mineral deposits.",
-            Self::RareCrystalDeposits => "Crystalline formations may support specialist extraction.",
+            Self::RareCrystalDeposits => {
+                "Crystalline formations may support specialist extraction."
+            }
             Self::AncientRuins => "Structures indicate a much older presence.",
             Self::SubsurfaceOcean => "Liquid water is trapped below the crust.",
             Self::DenseAtmosphere => "High atmospheric pressure complicates surface operations.",
@@ -245,10 +244,10 @@ impl PlanetModifier {
             Self::LowGravity => "Low surface gravity changes construction and logistics.",
             Self::StrongMagnetosphere => {
                 "A strong magnetic field shields the surface from radiation."
-            },
+            }
             Self::GeothermalPlumes => {
                 "Accessible geothermal activity offers an energy opportunity."
-            },
+            }
         }
     }
 }
@@ -1094,8 +1093,9 @@ mod tests {
     #[test]
     fn maximum_system_count_generates_valid_galaxies_for_every_shape() {
         for shape in GalaxyShape::ALL {
-            let galaxy = Galaxy::generate_with_shape(2026, MAX_SYSTEM_COUNT, shape)
-                .unwrap_or_else(|error| panic!("{shape:?} maximum-size generation failed: {error}"));
+            let galaxy = Galaxy::generate_with_shape(2026, MAX_SYSTEM_COUNT, shape).unwrap_or_else(
+                |error| panic!("{shape:?} maximum-size generation failed: {error}"),
+            );
             assert_eq!(galaxy.systems().len(), MAX_SYSTEM_COUNT);
             assert!(galaxy.total_planets() >= MAX_SYSTEM_COUNT * 2);
             assert!(galaxy.graph().edges().len() >= (MAX_SYSTEM_COUNT - 1) * 2);

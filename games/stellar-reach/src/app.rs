@@ -1,8 +1,6 @@
 use eframe::egui;
 
-use crate::{
-    EmpireState, Galaxy, GalaxyShape, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT,
-};
+use crate::{EmpireState, Galaxy, GalaxyShape, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT};
 
 /// Initial desktop shell for Stellar Reach.
 pub struct StellarReachApp {
@@ -255,8 +253,7 @@ fn draw_galaxy_map(
             continue;
         };
 
-        let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.22)
-            .clamp(0.7, 2.4);
+        let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.22).clamp(0.7, 2.4);
         if let Some(owner) = empires.owner_of_system(system.id) {
             let [red, green, blue] = owner.color();
             painter.circle_stroke(
