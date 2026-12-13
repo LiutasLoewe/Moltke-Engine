@@ -470,14 +470,8 @@ impl Galaxy {
         for system in systems.iter_mut().take(2) {
             let homeworld = system
                 .planets
-                .iter_mut()
-                .find(|planet| planet.planet_type.is_habitable_candidate())
-                .unwrap_or_else(|| {
-                    system
-                        .planets
-                        .first_mut()
-                        .expect("generated systems always have planets")
-                });
+                .first_mut()
+                .expect("generated systems always have planets");
             homeworld.planet_type = PlanetType::Continental;
             homeworld.habitable = true;
         }
