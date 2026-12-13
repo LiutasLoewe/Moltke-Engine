@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use moltke_core::{NodeId, Position3};
 
-use crate::galaxy::{Galaxy, Planet, StarSystem, distance_squared};
+use crate::galaxy::{Galaxy, Planet, distance_squared};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SpeciesId(pub u32);
@@ -290,7 +290,7 @@ mod tests {
             let homeworld = galaxy
                 .systems()
                 .iter()
-                .find(|system: &&StarSystem| system.id == empire.capital_system())
+                .find(|system| system.id == empire.capital_system())
                 .and_then(|system| {
                     system
                         .planets
