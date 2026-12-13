@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::{GameSession, Galaxy, StarClass};
+use crate::{Galaxy, GameSession, StarClass};
 
 /// Initial desktop shell for Stellar Reach.
 pub struct StellarReachApp {
@@ -82,11 +82,9 @@ impl eframe::App for StellarReachApp {
             draw_galaxy_map(ui, self.session.galaxy());
 
             ui.label(
-                egui::RichText::new(
-                    "Milestone 2 · Seeded star systems and hyperlane network",
-                )
-                .small()
-                .weak(),
+                egui::RichText::new("Milestone 2 · Seeded star systems and hyperlane network")
+                    .small()
+                    .weak(),
             );
         });
     }
@@ -94,8 +92,7 @@ impl eframe::App for StellarReachApp {
 
 fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
     let desired_size = egui::vec2(ui.available_width(), 430.0);
-    let (response, painter) =
-        ui.allocate_painter(desired_size, egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(desired_size, egui::Sense::hover());
     let rect = response.rect;
     painter.rect_filled(
         rect,

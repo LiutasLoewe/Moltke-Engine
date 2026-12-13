@@ -160,10 +160,7 @@ impl Galaxy {
                     id: NodeId(system_number),
                     key: format!("system_{system_number:04}"),
                     position: Some(position),
-                    tags: BTreeSet::from([
-                        "star_system".to_owned(),
-                        star_class.tag().to_owned(),
-                    ]),
+                    tags: BTreeSet::from(["star_system".to_owned(), star_class.tag().to_owned()]),
                 })
                 .map_err(GalaxyError::Graph)?;
             positions.push(position);
@@ -179,10 +176,8 @@ impl Galaxy {
                     4 => PlanetType::Barren,
                     _ => PlanetType::GasGiant,
                 };
-                let can_support_life = matches!(
-                    planet_type,
-                    PlanetType::Terrestrial | PlanetType::Ocean
-                );
+                let can_support_life =
+                    matches!(planet_type, PlanetType::Terrestrial | PlanetType::Ocean);
                 let habitable = can_support_life && random_range(&mut rng, 100) < 65;
                 let roman = PLANET_ROMAN_NUMERALS[planet_index];
 
@@ -320,7 +315,7 @@ fn integer_sqrt(value: u64) -> u64 {
     }
 
     let mut estimate = value;
-    let mut next = (estimate + 1) / 2;
+    let mut next = estimate.div_ceil(2);
     while next < estimate {
         estimate = next;
         next = (estimate + value / estimate) / 2;
