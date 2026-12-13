@@ -59,15 +59,6 @@ impl GalaxyShape {
         }
     }
 
-    fn spiral_arms(self) -> Option<u64> {
-        match self {
-            Self::Spiral2 => Some(2),
-            Self::Spiral3 => Some(3),
-            Self::Spiral4 => Some(4),
-            Self::Spiral6 => Some(6),
-            _ => None,
-        }
-    }
 }
 
 impl Default for GalaxyShape {
@@ -1041,12 +1032,14 @@ mod tests {
             let positions = positions(&galaxy);
             assert_eq!(galaxy.shape(), shape);
 
-            for left in 0..positions.len() {
-                for right in (left + 1)..positions.len() {
-                    let distance = distance_squared(positions[left], positions[right]);
+            for (left_index, left_position) in positions.iter().enumerate() {
+                for (right_index, right_position) in
+                    positions.iter().enumerate().skip(left_index + 1)
+                {
+                    let distance = distance_squared(*left_position, *right_position);
                     assert!(
                         distance >= (MIN_SYSTEM_SPACING * MIN_SYSTEM_SPACING) as u64,
-                        "{shape:?} has overlapping systems at indexes {left} and {right}"
+                        "{shape:?} has overlapping systems at indexes {left_index} and {right_index}"
                     );
                 }
             }
