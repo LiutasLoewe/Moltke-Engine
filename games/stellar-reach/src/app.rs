@@ -316,16 +316,6 @@ fn draw_galaxy_map(
                     .map(|feature| feature.label())
                     .collect::<Vec<_>>()
                     .join(", ");
-                let modifiers = if planet.modifiers.is_empty() {
-                    "none".to_owned()
-                } else {
-                    planet
-                        .modifiers
-                        .iter()
-                        .map(|modifier| modifier.label())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
                 let moon_details = planet
                     .moons
                     .iter()
@@ -342,6 +332,11 @@ fn draw_galaxy_map(
                         .collect::<Vec<_>>()
                         .join("; ")
                 };
+                let moon_display = if moon_details.is_empty() {
+                    "none".to_owned()
+                } else {
+                    moon_details
+                };
                 format!(
                     "{} · {} · size {} · {} · orbit radius {} · phase {}°\n  Moons: {}\n  Features: {}\n  Modifiers: {}",
                     planet.name,
@@ -350,7 +345,7 @@ fn draw_galaxy_map(
                     habitability,
                     planet.orbital_distance,
                     planet.orbital_angle_degrees,
-                    if moon_details.is_empty() { "none" } else { &moon_details },
+                    moon_display,
                     features,
                     modifier_details
                 )
