@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use moltke_core::{NodeId, Position3};
 
-use crate::galaxy::{distance_squared, Galaxy, Planet, StarSystem};
+use crate::galaxy::{Galaxy, Planet, StarSystem, distance_squared};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SpeciesId(pub u32);
@@ -113,8 +113,7 @@ impl EmpireState {
         let first_homeworld = homeworlds[first_index];
         let second_homeworld = homeworlds[second_index];
 
-        let reserved_capitals =
-            BTreeSet::from([first_homeworld.0, second_homeworld.0]);
+        let reserved_capitals = BTreeSet::from([first_homeworld.0, second_homeworld.0]);
         let mut claimed_systems = reserved_capitals.clone();
 
         let first_owned = starting_territory(
@@ -316,7 +315,9 @@ mod tests {
         assert!(second.len() <= 3);
         for empire in state.empires() {
             assert_eq!(
-                state.owner_of_system(empire.capital_system()).map(Empire::id),
+                state
+                    .owner_of_system(empire.capital_system())
+                    .map(Empire::id),
                 Some(empire.id())
             );
         }

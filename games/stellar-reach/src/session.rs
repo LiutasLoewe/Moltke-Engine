@@ -22,10 +22,7 @@ impl GameSession {
             .expect("default galaxy configuration is valid")
     }
 
-    pub fn new_with_system_count(
-        seed: u64,
-        system_count: usize,
-    ) -> Result<Self, GalaxyError> {
+    pub fn new_with_system_count(seed: u64, system_count: usize) -> Result<Self, GalaxyError> {
         let galaxy = Galaxy::generate(seed, system_count)?;
         let empires = EmpireState::generate(&galaxy);
 

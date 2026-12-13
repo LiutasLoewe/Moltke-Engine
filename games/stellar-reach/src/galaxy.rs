@@ -251,10 +251,7 @@ fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
         .expect("galaxy generation only uses non-empty random ranges")
 }
 
-fn retain_two_nearest(
-    nearest: &mut [Option<(u64, usize)>; 2],
-    candidate: (u64, usize),
-) {
+fn retain_two_nearest(nearest: &mut [Option<(u64, usize)>; 2], candidate: (u64, usize)) {
     if nearest[0].is_none_or(|current| candidate < current) {
         nearest[1] = nearest[0];
         nearest[0] = Some(candidate);
@@ -321,9 +318,7 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
         let distance = integer_sqrt(distance_squared(positions[from], positions[to]));
-        let cost = u32::try_from(distance / 40 + 1)
-            .unwrap_or(u32::MAX)
-            .max(1);
+        let cost = u32::try_from(distance / 40 + 1).unwrap_or(u32::MAX).max(1);
 
         for (source, target) in [
             (NodeId((from + 1) as u32), NodeId((to + 1) as u32)),
