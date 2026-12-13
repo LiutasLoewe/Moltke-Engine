@@ -130,7 +130,7 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         };
         painter.line_segment(
             [to_screen(from_position), to_screen(to_position)],
-            egui::Stroke::new(0.8, egui::Color32::from_rgb(43, 62, 91)),
+            egui::Stroke::new(0.8_f32, egui::Color32::from_rgb(43, 62, 91)),
         );
     }
 
@@ -147,7 +147,7 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         painter.circle_stroke(
             to_screen(position),
             4.8,
-            egui::Stroke::new(0.7, egui::Color32::from_rgb(92, 111, 145)),
+            egui::Stroke::new(0.7_f32, egui::Color32::from_rgb(92, 111, 145)),
         );
     }
 

@@ -167,7 +167,7 @@ impl Galaxy {
 
             let planet_count = (random_range(&mut rng, 6) + 1) as usize;
             let mut planets = Vec::with_capacity(planet_count);
-            for planet_index in 0..planet_count {
+            for roman in PLANET_ROMAN_NUMERALS.iter().take(planet_count) {
                 let planet_type = match random_range(&mut rng, 6) {
                     0 => PlanetType::Terrestrial,
                     1 => PlanetType::Ocean,
@@ -179,7 +179,6 @@ impl Galaxy {
                 let can_support_life =
                     matches!(planet_type, PlanetType::Terrestrial | PlanetType::Ocean);
                 let habitable = can_support_life && random_range(&mut rng, 100) < 65;
-                let roman = PLANET_ROMAN_NUMERALS[planet_index];
 
                 planets.push(Planet {
                     id: next_planet_id,
