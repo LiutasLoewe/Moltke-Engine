@@ -255,22 +255,24 @@ fn draw_galaxy_map(
             continue;
         };
 
+        let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.22)
+            .clamp(0.7, 2.4);
         if let Some(owner) = empires.owner_of_system(system.id) {
             let [red, green, blue] = owner.color();
-            painter.circle_filled(
+            painter.circle_stroke(
                 to_screen(position),
-                6.4,
-                egui::Color32::from_rgb(red, green, blue),
+                symbol_radius + 0.9,
+                egui::Stroke::new(0.8_f32, egui::Color32::from_rgb(red, green, blue)),
             );
         }
 
         let [red, green, blue] = system.star_class.rgb();
         let color = egui::Color32::from_rgb(red, green, blue);
-        painter.circle_filled(to_screen(position), 3.1, color);
+        painter.circle_filled(to_screen(position), symbol_radius, color);
         painter.circle_stroke(
             to_screen(position),
-            4.8,
-            egui::Stroke::new(0.7_f32, egui::Color32::from_rgb(92, 111, 145)),
+            symbol_radius + 0.35,
+            egui::Stroke::new(0.45_f32, egui::Color32::from_rgb(92, 111, 145)),
         );
     }
 
@@ -324,15 +326,33 @@ fn draw_galaxy_map(
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
+                let moon_details = planet
+                    .moons
+                    .iter()
+                    .map(|moon| format!("{} (orbit {})", moon.name, moon.orbital_distance))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let modifier_details = if planet.modifiers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    planet
+                        .modifiers
+                        .iter()
+                        .map(|modifier| format!("{}: {}", modifier.label(), modifier.description()))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
                 format!(
-                    "{} · {} · size {} · {} · {} moons\n  Features: {}\n  Modifiers: {}",
+                    "{} · {} · size {} · {} · orbit radius {} · phase {}°\n  Moons: {}\n  Features: {}\n  Modifiers: {}",
                     planet.name,
                     planet.planet_type.label(),
                     planet.size,
                     habitability,
-                    planet.moons.len(),
+                    planet.orbital_distance,
+                    planet.orbital_angle_degrees,
+                    if moon_details.is_empty() { "none" } else { &moon_details },
                     features,
-                    modifiers
+                    modifier_details
                 )
             })
             .collect::<Vec<_>>()
