@@ -5,8 +5,8 @@ use moltke_core::{
 };
 
 pub const DEFAULT_SYSTEM_COUNT: usize = 80;
-const MIN_SYSTEM_COUNT: usize = 8;
-const MAX_SYSTEM_COUNT: usize = 512;
+pub const MIN_SYSTEM_COUNT: usize = 8;
+pub const MAX_SYSTEM_COUNT: usize = 1_500;
 
 const DIRECTIONS: [(i64, i64); 16] = [
     (1000, 0),
@@ -137,9 +137,10 @@ impl Galaxy {
             let direction_index = (arm * 4 + sector) % DIRECTIONS.len();
             let (direction_x, direction_y) = DIRECTIONS[direction_index];
 
+            // Four deterministic spiral arms with bounded jitter keep large galaxies readable.
             let radial_jitter = random_range(&mut rng, 61) as i64 - 30;
             let tangent_jitter = (random_range(&mut rng, 41) as i64 - 20) * 2;
-            let radius = 140 + (sector as i64 * 32) + radial_jitter;
+            let radius = 180 + (sector as i64 * 20) + radial_jitter;
             let position = Position3 {
                 x: (direction_x * radius - direction_y * tangent_jitter) / 1000,
                 y: (direction_y * radius + direction_x * tangent_jitter) / 1000,
@@ -200,6 +201,16 @@ impl Galaxy {
             });
         }
 
+        // Two guaranteed habitable worlds provide reliable starting locations for two empires.
+        for system in systems.iter_mut().take(2) {
+            let homeworld = system
+                .planets
+                .first_mut()
+                .expect("every generated system has at least one planet");
+            homeworld.planet_type = PlanetType::Terrestrial;
+            homeworld.habitable = true;
+        }
+
         add_hyperlanes(&mut graph, &positions)?;
         graph.validate().map_err(GalaxyError::Graph)?;
 
@@ -240,45 +251,79 @@ fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
         .expect("galaxy generation only uses non-empty random ranges")
 }
 
+fn retain_two_nearest(
+    nearest: &mut [Option<(u64, usize)>; 2],
+    candidate: (u64, usize),
+) {
+    if nearest[0].is_none_or(|current| candidate < current) {
+        nearest[1] = nearest[0];
+        nearest[0] = Some(candidate);
+    } else if nearest[1].is_none_or(|current| candidate < current) {
+        nearest[1] = Some(candidate);
+    }
+}
+
 fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), GalaxyError> {
     let count = positions.len();
-    let mut candidates = Vec::with_capacity(count.saturating_mul(count.saturating_sub(1)) / 2);
+    let mut nearest_neighbors = vec![[None, None]; count];
 
+    // Keep only two nearest neighbors per system. This avoids allocating and sorting
+    // the complete O(n²) candidate-edge list when generating 1,500-system galaxies.
     for from in 0..count {
         for to in (from + 1)..count {
-            candidates.push((distance_squared(positions[from], positions[to]), from, to));
+            let distance = distance_squared(positions[from], positions[to]);
+            retain_two_nearest(&mut nearest_neighbors[from], (distance, to));
+            retain_two_nearest(&mut nearest_neighbors[to], (distance, from));
         }
     }
-    candidates.sort_unstable();
 
-    // Kruskal's algorithm guarantees every generated system belongs to one network.
-    let mut components = DisjointSet::new(count);
     let mut connections = BTreeSet::new();
-    for (_, from, to) in &candidates {
-        if components.union(*from, *to) {
-            connections.insert((*from, *to));
-            if connections.len() == count - 1 {
-                break;
-            }
+    for (from, nearest) in nearest_neighbors.into_iter().enumerate() {
+        for (_, to) in nearest.into_iter().flatten() {
+            connections.insert((from.min(to), from.max(to)));
         }
     }
 
-    // Add each system's two nearest neighbors to create useful route alternatives.
-    for from in 0..count {
-        let mut nearest: Vec<(u64, usize)> = (0..count)
-            .filter(|to| *to != from)
-            .map(|to| (distance_squared(positions[from], positions[to]), to))
-            .collect();
-        nearest.sort_unstable();
-        for (_, to) in nearest.into_iter().take(2) {
-            connections.insert((from.min(to), from.max(to)));
+    // Dense Prim's algorithm creates a minimum spanning tree in O(n²) time
+    // without materializing or sorting every possible edge.
+    let mut selected = vec![false; count];
+    let mut best_distance = vec![u64::MAX; count];
+    let mut best_parent = vec![None; count];
+    best_distance[0] = 0;
+
+    for _ in 0..count {
+        let current = (0..count)
+            .filter(|index| !selected[*index])
+            .min_by_key(|index| (best_distance[*index], *index))
+            .expect("a spanning-tree iteration always has an unselected system");
+
+        selected[current] = true;
+        if let Some(parent) = best_parent[current] {
+            connections.insert((current.min(parent), current.max(parent)));
+        }
+
+        for target in 0..count {
+            if selected[target] {
+                continue;
+            }
+
+            let distance = distance_squared(positions[current], positions[target]);
+            if distance < best_distance[target]
+                || (distance == best_distance[target]
+                    && best_parent[target].is_none_or(|parent| current < parent))
+            {
+                best_distance[target] = distance;
+                best_parent[target] = Some(current);
+            }
         }
     }
 
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
-        let cost = (integer_sqrt(distance_squared(positions[from], positions[to])) / 40 + 1)
-            .min(u64::from(u32::MAX)) as u32;
+        let distance = integer_sqrt(distance_squared(positions[from], positions[to]));
+        let cost = u32::try_from(distance / 40 + 1)
+            .unwrap_or(u32::MAX)
+            .max(1);
 
         for (source, target) in [
             (NodeId((from + 1) as u32), NodeId((to + 1) as u32)),
@@ -289,7 +334,7 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
                     id: EdgeId(next_edge_id),
                     from: source,
                     to: target,
-                    base_cost: cost.max(1),
+                    base_cost: cost,
                     tags: BTreeSet::from(["hyperlane".to_owned()]),
                 })
                 .map_err(GalaxyError::Graph)?;
@@ -302,10 +347,10 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
     Ok(())
 }
 
-fn distance_squared(left: Position3, right: Position3) -> u64 {
-    let dx = left.x - right.x;
-    let dy = left.y - right.y;
-    (dx * dx + dy * dy) as u64
+pub(crate) fn distance_squared(left: Position3, right: Position3) -> u64 {
+    let dx = i128::from(left.x) - i128::from(right.x);
+    let dy = i128::from(left.y) - i128::from(right.y);
+    u64::try_from(dx * dx + dy * dy).unwrap_or(u64::MAX)
 }
 
 fn integer_sqrt(value: u64) -> u64 {
@@ -320,44 +365,6 @@ fn integer_sqrt(value: u64) -> u64 {
         next = (estimate + value / estimate) / 2;
     }
     estimate
-}
-
-struct DisjointSet {
-    parent: Vec<usize>,
-    rank: Vec<u8>,
-}
-
-impl DisjointSet {
-    fn new(count: usize) -> Self {
-        Self {
-            parent: (0..count).collect(),
-            rank: vec![0; count],
-        }
-    }
-
-    fn find(&mut self, value: usize) -> usize {
-        if self.parent[value] != value {
-            self.parent[value] = self.find(self.parent[value]);
-        }
-        self.parent[value]
-    }
-
-    fn union(&mut self, left: usize, right: usize) -> bool {
-        let mut left_root = self.find(left);
-        let mut right_root = self.find(right);
-        if left_root == right_root {
-            return false;
-        }
-
-        if self.rank[left_root] < self.rank[right_root] {
-            std::mem::swap(&mut left_root, &mut right_root);
-        }
-        self.parent[right_root] = left_root;
-        if self.rank[left_root] == self.rank[right_root] {
-            self.rank[left_root] = self.rank[left_root].saturating_add(1);
-        }
-        true
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -424,6 +431,7 @@ mod tests {
 
         assert_eq!(galaxy.systems().len(), DEFAULT_SYSTEM_COUNT);
         assert!(galaxy.total_planets() >= DEFAULT_SYSTEM_COUNT);
+        assert!(galaxy.habitable_planets() >= 2);
         for system in galaxy.systems() {
             assert!(system.planets.len() <= PLANET_ROMAN_NUMERALS.len());
             for planet in &system.planets {
@@ -434,10 +442,25 @@ mod tests {
     }
 
     #[test]
+    fn maximum_system_count_generates_a_valid_connected_galaxy() {
+        let galaxy = Galaxy::generate(2026, MAX_SYSTEM_COUNT).expect("maximum size is supported");
+        assert_eq!(galaxy.systems().len(), MAX_SYSTEM_COUNT);
+        assert!(galaxy.total_planets() >= MAX_SYSTEM_COUNT);
+        assert!(galaxy.graph().edges().len() >= (MAX_SYSTEM_COUNT - 1) * 2);
+        galaxy.graph().validate().expect("large graph is valid");
+
+        let path = galaxy
+            .graph()
+            .shortest_path(NodeId(1), NodeId(MAX_SYSTEM_COUNT as u32), &BTreeMap::new())
+            .expect("large graph search succeeds");
+        assert!(path.is_some(), "last system must be reachable");
+    }
+
+    #[test]
     fn invalid_system_counts_are_rejected() {
         assert!(matches!(
-            Galaxy::generate(42, 0),
-            Err(GalaxyError::InvalidSystemCount(0))
+            Galaxy::generate(42, MIN_SYSTEM_COUNT - 1),
+            Err(GalaxyError::InvalidSystemCount(_))
         ));
         assert!(matches!(
             Galaxy::generate(42, MAX_SYSTEM_COUNT + 1),

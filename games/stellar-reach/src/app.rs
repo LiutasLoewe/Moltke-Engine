@@ -1,11 +1,15 @@
 use eframe::egui;
 
-use crate::{Galaxy, GameSession, StarClass};
+use crate::{EmpireState, Galaxy, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT, StarClass};
 
 /// Initial desktop shell for Stellar Reach.
 pub struct StellarReachApp {
     session: GameSession,
     seed_input: String,
+    system_count: usize,
+    map_zoom: f32,
+    map_offset: egui::Vec2,
+    last_drag_pointer: Option<egui::Pos2>,
     status_message: String,
 }
 
@@ -14,6 +18,10 @@ impl StellarReachApp {
         Self {
             session: GameSession::new(42),
             seed_input: "42".to_owned(),
+            system_count: crate::DEFAULT_SYSTEM_COUNT,
+            map_zoom: 1.0,
+            map_offset: egui::Vec2::ZERO,
+            last_drag_pointer: None,
             status_message: "Campaign initialized. The simulation is ready.".to_owned(),
         }
     }
@@ -34,22 +42,42 @@ impl eframe::App for StellarReachApp {
             ui.horizontal(|ui| {
                 ui.label("Galaxy seed:");
                 ui.text_edit_singleline(&mut self.seed_input);
-                if ui.button("New campaign").clicked() {
-                    match self.seed_input.trim().parse::<u64>() {
-                        Ok(seed) => {
-                            self.session.reset(seed);
-                            self.status_message =
-                                format!("New campaign initialized with seed {seed}.");
-                        }
-                        Err(_) => {
-                            self.status_message =
-                                "Please enter a valid unsigned integer for the seed.".to_owned();
+            });
+            ui.add(
+                egui::Slider::new(
+                    &mut self.system_count,
+                    MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                )
+                .text("Star systems"),
+            );
+            if ui.button("Generate new galaxy").clicked() {
+                match self.seed_input.trim().parse::<u64>() {
+                    Ok(seed) => {
+                        match self
+                            .session
+                            .reset_with_system_count(seed, self.system_count)
+                        {
+                            Ok(()) => {
+                                self.map_zoom = 1.0;
+                                self.map_offset = egui::Vec2::ZERO;
+                                self.status_message = format!(
+                                    "New campaign initialized: {seed} · {} systems.",
+                                    self.system_count
+                                );
+                            }
+                            Err(error) => {
+                                self.status_message = format!("Galaxy generation error: {error}");
+                            }
                         }
                     }
+                    Err(_) => {
+                        self.status_message =
+                            "Please enter a valid unsigned integer for the seed.".to_owned();
+                    }
                 }
-            });
+            }
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Seed: {}", self.session.seed()));
                 ui.separator();
                 ui.label(format!(
@@ -58,9 +86,10 @@ impl eframe::App for StellarReachApp {
                 ));
                 ui.separator();
                 ui.label(format!(
-                    "{} systems · {} planets",
+                    "{} systems · {} planets · {} habitable",
                     self.session.galaxy().systems().len(),
-                    self.session.galaxy().total_planets()
+                    self.session.galaxy().total_planets(),
+                    self.session.galaxy().habitable_planets()
                 ));
             });
 
@@ -78,27 +107,84 @@ impl eframe::App for StellarReachApp {
 
             ui.label(&self.status_message);
             ui.add_space(8.0);
+            ui.heading("Empires and species");
+            ui.horizontal_wrapped(|ui| {
+                for empire in self.session.empires().empires() {
+                    let Some(species) = self.session.empires().species_for_empire(empire) else {
+                        continue;
+                    };
+                    let [red, green, blue] = empire.color();
+                    ui.colored_label(
+                        egui::Color32::from_rgb(red, green, blue),
+                        format!(
+                            "{} · {} · {} systems",
+                            empire.name(),
+                            species.name(),
+                            empire.owned_systems().len()
+                        ),
+                    );
+                }
+            });
+
+            ui.add_space(8.0);
             ui.heading("Galaxy map");
-            draw_galaxy_map(ui, self.session.galaxy());
+            ui.horizontal(|ui| {
+                ui.label("Zoom:");
+                ui.add(egui::Slider::new(&mut self.map_zoom, 0.5..=5.0).show_value(true));
+                if ui.button("Reset view").clicked() {
+                    self.map_zoom = 1.0;
+                    self.map_offset = egui::Vec2::ZERO;
+                }
+                ui.label("Drag to pan");
+            });
+
+            draw_galaxy_map(
+                ui,
+                self.session.galaxy(),
+                self.session.empires(),
+                self.map_zoom,
+                &mut self.map_offset,
+                &mut self.last_drag_pointer,
+            );
 
             ui.label(
-                egui::RichText::new("Milestone 2 · Seeded star systems and hyperlane network")
-                    .small()
-                    .weak(),
+                egui::RichText::new(
+                    "Milestone 3 · 1,500-system galaxies, empires, species and starting territories",
+                )
+                .small()
+                .weak(),
             );
         });
     }
 }
 
-fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
-    let desired_size = egui::vec2(ui.available_width(), 430.0);
-    let (response, painter) = ui.allocate_painter(desired_size, egui::Sense::hover());
+fn draw_galaxy_map(
+    ui: &mut egui::Ui,
+    galaxy: &Galaxy,
+    empires: &EmpireState,
+    zoom: f32,
+    map_offset: &mut egui::Vec2,
+    last_drag_pointer: &mut Option<egui::Pos2>,
+) {
+    let desired_size = egui::vec2(ui.available_width(), 500.0);
+    let (response, painter) = ui.allocate_painter(desired_size, egui::Sense::click_and_drag());
     let rect = response.rect;
     painter.rect_filled(
         rect,
         egui::CornerRadius::ZERO,
         egui::Color32::from_rgb(7, 11, 24),
     );
+
+    if response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            if let Some(previous) = *last_drag_pointer {
+                *map_offset += pointer - previous;
+            }
+            *last_drag_pointer = Some(pointer);
+        }
+    } else {
+        *last_drag_pointer = None;
+    }
 
     let max_extent = galaxy
         .graph()
@@ -108,8 +194,9 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         .map(|position| position.x.abs().max(position.y.abs()))
         .max()
         .unwrap_or(1) as f32;
-    let scale = ((rect.width().min(rect.height()) - 36.0) * 0.46) / max_extent.max(1.0);
-    let center = rect.center();
+    let fit_scale = ((rect.width().min(rect.height()) - 36.0) * 0.46) / max_extent.max(1.0);
+    let scale = fit_scale * zoom.clamp(0.5, 5.0);
+    let center = rect.center() + *map_offset;
 
     let to_screen = |position: moltke_core::Position3| {
         egui::pos2(
@@ -118,7 +205,11 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         )
     };
 
+    // Hyperlanes are stored in both directions for pathfinding; draw each visual lane once.
     for edge in galaxy.graph().edges().values() {
+        if edge.from >= edge.to {
+            continue;
+        }
         let Some(from) = galaxy.graph().nodes().get(&edge.from) else {
             continue;
         };
@@ -130,7 +221,7 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         };
         painter.line_segment(
             [to_screen(from_position), to_screen(to_position)],
-            egui::Stroke::new(0.8_f32, egui::Color32::from_rgb(43, 62, 91)),
+            egui::Stroke::new(0.75, egui::Color32::from_rgb(43, 62, 91)),
         );
     }
 
@@ -141,13 +232,23 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
         let Some(position) = node.position else {
             continue;
         };
+
+        if let Some(owner) = empires.owner_of_system(system.id) {
+            let [red, green, blue] = owner.color();
+            painter.circle_filled(
+                to_screen(position),
+                6.4,
+                egui::Color32::from_rgb(red, green, blue),
+            );
+        }
+
         let [red, green, blue] = system.star_class.rgb();
         let color = egui::Color32::from_rgb(red, green, blue);
         painter.circle_filled(to_screen(position), 3.1, color);
         painter.circle_stroke(
             to_screen(position),
             4.8,
-            egui::Stroke::new(0.7_f32, egui::Color32::from_rgb(92, 111, 145)),
+            egui::Stroke::new(0.7, egui::Color32::from_rgb(92, 111, 145)),
         );
     }
 
@@ -172,11 +273,16 @@ fn draw_galaxy_map(ui: &mut egui::Ui, galaxy: &Galaxy) {
     }
 
     if let Some((system, _)) = hovered_system {
+        let owner_name = empires
+            .owner_of_system(system.id)
+            .map(|owner| owner.name())
+            .unwrap_or("Unclaimed");
         response.on_hover_text(format!(
-            "{} · {} · {} planets",
+            "{} · {} · {} planets · {}",
             system.name,
             star_class_name(system.star_class),
-            system.planets.len()
+            system.planets.len(),
+            owner_name
         ));
     }
 }
