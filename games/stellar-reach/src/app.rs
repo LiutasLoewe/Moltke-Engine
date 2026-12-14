@@ -16,19 +16,40 @@ struct MapInteraction {
     double_clicked_system: Option<NodeId>,
 }
 
+#[derive(Default)]
+struct GalaxyMapCamera {
+    zoom: f32,
+    offset: egui::Vec2,
+    last_drag_pointer: Option<egui::Pos2>,
+    focus_request: Option<NodeId>,
+}
+
+impl GalaxyMapCamera {
+    fn new() -> Self {
+        Self {
+            zoom: 1.0,
+            ..Self::default()
+        }
+    }
+
+    fn reset(&mut self) {
+        self.zoom = 1.0;
+        self.offset = egui::Vec2::ZERO;
+        self.last_drag_pointer = None;
+        self.focus_request = None;
+    }
+}
+
 /// Main desktop shell for Stellar Reach.
 pub struct StellarReachApp {
     session: GameSession,
     seed_input: String,
     system_count: usize,
     galaxy_shape: GalaxyShape,
-    map_zoom: f32,
-    map_offset: egui::Vec2,
-    last_drag_pointer: Option<egui::Pos2>,
+    camera: GalaxyMapCamera,
     selected_system: Option<NodeId>,
     system_view: Option<NodeId>,
     search_query: String,
-    focus_request: Option<NodeId>,
     status_message: String,
 }
 
@@ -39,13 +60,10 @@ impl StellarReachApp {
             seed_input: "42".to_owned(),
             system_count: crate::DEFAULT_SYSTEM_COUNT,
             galaxy_shape: GalaxyShape::default(),
-            map_zoom: 1.0,
-            map_offset: egui::Vec2::ZERO,
-            last_drag_pointer: None,
+            camera: GalaxyMapCamera::new(),
             selected_system: None,
             system_view: None,
             search_query: String::new(),
-            focus_request: None,
             status_message: "Campaign initialized. Select a star system to inspect it.".to_owned(),
         }
     }
@@ -65,11 +83,9 @@ impl StellarReachApp {
             .reset_with_configuration(seed, self.system_count, self.galaxy_shape)
         {
             Ok(()) => {
-                self.map_zoom = 1.0;
-                self.map_offset = egui::Vec2::ZERO;
+                self.camera.reset();
                 self.selected_system = None;
                 self.system_view = None;
-                self.focus_request = None;
                 self.status_message = format!(
                     "Generated {} galaxy · seed {seed} · {} systems.",
                     self.galaxy_shape.label(),
@@ -95,7 +111,7 @@ impl StellarReachApp {
 
     fn focus_system(&mut self, system_id: NodeId) {
         self.selected_system = Some(system_id);
-        self.focus_request = Some(system_id);
+        self.camera.focus_request = Some(system_id);
     }
 
     fn focus_home_system(&mut self) {
@@ -182,10 +198,8 @@ impl StellarReachApp {
                 )
             });
 
-        if escape {
-            if self.system_view.take().is_some() {
-                self.status_message = "Returned to the galaxy map.".to_owned();
-            }
+        if escape && self.system_view.take().is_some() {
+            self.status_message = "Returned to the galaxy map.".to_owned();
         }
         if map_toggle {
             if self.system_view.is_some() {
@@ -204,10 +218,8 @@ impl StellarReachApp {
         if tab {
             self.cycle_system(shift);
         }
-        if focus {
-            if let Some(selected) = self.selected_system {
-                self.focus_request = Some(selected);
-            }
+        if focus && let Some(selected) = self.selected_system {
+            self.camera.focus_request = Some(selected);
         }
         if find {
             context.memory_mut(|memory| {
@@ -229,7 +241,7 @@ impl StellarReachApp {
             if right {
                 movement.x -= 42.0;
             }
-            self.map_offset += movement;
+            self.camera.offset += movement;
         }
     }
 
@@ -397,31 +409,31 @@ impl eframe::App for StellarReachApp {
                             }
                         }
 
-                        if self.system_view.is_some() {
-                            if ui.button("Back to galaxy  [M / Esc]").clicked() {
-                                self.system_view = None;
-                                self.status_message = "Returned to the galaxy map.".to_owned();
-                            }
+                        if self.system_view.is_some()
+                            && ui.button("Back to galaxy  [M / Esc]").clicked()
+                        {
+                            self.system_view = None;
+                            self.status_message = "Returned to the galaxy map.".to_owned();
                         }
 
                         ui.separator();
                         ui.heading("Camera");
                         ui.add(
-                            egui::Slider::new(&mut self.map_zoom, MIN_MAP_ZOOM..=MAX_MAP_ZOOM)
+                            egui::Slider::new(&mut self.camera.zoom, MIN_MAP_ZOOM..=MAX_MAP_ZOOM)
                                 .text("Zoom")
                                 .logarithmic(true),
                         );
                         ui.horizontal(|ui| {
                             if ui.button("−").clicked() {
-                                self.map_zoom = (self.map_zoom / 1.25).max(MIN_MAP_ZOOM);
+                                self.camera.zoom = (self.camera.zoom / 1.25).max(MIN_MAP_ZOOM);
                             }
                             if ui.button("+").clicked() {
-                                self.map_zoom = (self.map_zoom * 1.25).min(MAX_MAP_ZOOM);
+                                self.camera.zoom = (self.camera.zoom * 1.25).min(MAX_MAP_ZOOM);
                             }
                             if ui.button("Reset view").clicked() {
-                                self.map_zoom = 1.0;
-                                self.map_offset = egui::Vec2::ZERO;
-                                self.focus_request = None;
+                                self.camera.zoom = 1.0;
+                                self.camera.offset = egui::Vec2::ZERO;
+                                self.camera.focus_request = None;
                             }
                         });
                         ui.label(
@@ -473,10 +485,7 @@ impl eframe::App for StellarReachApp {
                     self.session.galaxy(),
                     self.session.empires(),
                     self.selected_system,
-                    &mut self.map_zoom,
-                    &mut self.map_offset,
-                    &mut self.last_drag_pointer,
-                    &mut self.focus_request,
+                    &mut self.camera,
                 );
 
                 if let Some(system_id) = interaction.double_clicked_system {
@@ -500,10 +509,7 @@ fn draw_galaxy_map(
     galaxy: &Galaxy,
     empires: &EmpireState,
     selected_system: Option<NodeId>,
-    map_zoom: &mut f32,
-    map_offset: &mut egui::Vec2,
-    last_drag_pointer: &mut Option<egui::Pos2>,
-    focus_request: &mut Option<NodeId>,
+    camera: &mut GalaxyMapCamera,
 ) -> MapInteraction {
     let desired_size = egui::vec2(
         ui.available_width().max(480.0),
@@ -556,31 +562,30 @@ fn draw_galaxy_map(
     if response.hovered() {
         let wheel_delta = ui.input(|input| input.raw_scroll_delta.y);
         if wheel_delta.abs() > 0.01 {
-            let previous_zoom = *map_zoom;
+            let previous_zoom = camera.zoom;
             let next_zoom =
                 (previous_zoom * (wheel_delta * 0.0018).exp()).clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM);
             if let Some(pointer) = response.hover_pos() {
-                let previous_center = rect.center() + *map_offset;
+                let previous_center = rect.center() + camera.offset;
                 let zoom_ratio = next_zoom / previous_zoom;
                 let next_center = pointer - (pointer - previous_center) * zoom_ratio;
-                *map_offset = next_center - rect.center();
+                camera.offset = next_center - rect.center();
             }
-            *map_zoom = next_zoom;
+            camera.zoom = next_zoom;
         }
     }
 
-    let scale = fit_scale * *map_zoom;
-    if let Some(focus_id) = focus_request.take() {
-        if let Some(position) = galaxy
+    let scale = fit_scale * camera.zoom;
+    if let Some(focus_id) = camera.focus_request.take()
+        && let Some(position) = galaxy
             .graph()
             .nodes()
             .get(&focus_id)
             .and_then(|node| node.position)
-        {
-            *map_offset = egui::vec2(-(position.x as f32) * scale, position.y as f32 * scale);
-        }
+    {
+        camera.offset = egui::vec2(-(position.x as f32) * scale, position.y as f32 * scale);
     }
-    let center = rect.center() + *map_offset;
+    let center = rect.center() + camera.offset;
 
     // Elliptical translucent layers approximate the diffuse galactic disk and central glow.
     let core_strength = match galaxy.shape() {
@@ -655,14 +660,14 @@ fn draw_galaxy_map(
         painter.line_segment(
             endpoints,
             egui::Stroke::new(
-                (1.8 * (0.65 + *map_zoom * 0.08)).clamp(1.2, 3.0),
+                (1.8 * (0.65 + camera.zoom * 0.08)).clamp(1.2, 3.0),
                 egui::Color32::from_rgba_unmultiplied(27, 154, 174, 28),
             ),
         );
         painter.line_segment(
             endpoints,
             egui::Stroke::new(
-                (0.55 * (0.7 + *map_zoom * 0.10)).clamp(0.45, 1.25),
+                (0.55 * (0.7 + camera.zoom * 0.10)).clamp(0.45, 1.25),
                 egui::Color32::from_rgba_unmultiplied(74, 190, 205, 118),
             ),
         );
@@ -686,7 +691,7 @@ fn draw_galaxy_map(
                 screen_position,
                 symbol_radius + 2.0,
                 egui::Stroke::new(
-                    1.0,
+                    1.0_f32,
                     egui::Color32::from_rgba_unmultiplied(red, green, blue, 215),
                 ),
             );
@@ -696,7 +701,7 @@ fn draw_galaxy_map(
             painter.circle_stroke(
                 screen_position,
                 symbol_radius + 5.0,
-                egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 255, 255)),
+                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 255, 255)),
             );
         }
 
@@ -711,7 +716,7 @@ fn draw_galaxy_map(
             painter.circle_stroke(
                 screen_position,
                 symbol_radius + 2.5,
-                egui::Stroke::new(0.9, egui::Color32::from_rgb(155, 118, 211)),
+                egui::Stroke::new(0.9_f32, egui::Color32::from_rgb(155, 118, 211)),
             );
         }
     }
@@ -721,13 +726,13 @@ fn draw_galaxy_map(
         || response.dragged_by(egui::PointerButton::Middle);
     if dragging {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            if let Some(previous) = *last_drag_pointer {
-                *map_offset += pointer - previous;
+            if let Some(previous) = camera.last_drag_pointer {
+                camera.offset += pointer - previous;
             }
-            *last_drag_pointer = Some(pointer);
+            camera.last_drag_pointer = Some(pointer);
         }
     } else {
-        *last_drag_pointer = None;
+        camera.last_drag_pointer = None;
     }
 
     let mut hovered: Option<(NodeId, f32)> = None;
@@ -761,29 +766,28 @@ fn draw_galaxy_map(
         interaction.clicked_system = hit_system;
     }
 
-    if let Some((system_id, _)) = hovered {
-        if let Some(system) = galaxy
+    if let Some((system_id, _)) = hovered
+        && let Some(system) = galaxy
             .systems()
             .iter()
             .find(|system| system.id == system_id)
-        {
-            let owner_name = empires
-                .owner_of_system(system.id)
-                .map(|owner| owner.name())
-                .unwrap_or("Unclaimed");
-            response.on_hover_text(format!(
-                "{} · {}\n{} planets · {} moons\n{} · Double-click to enter",
-                system.name,
-                system.star_class.label(),
-                system.planets.len(),
-                system
-                    .planets
-                    .iter()
-                    .map(|planet| planet.moons.len())
-                    .sum::<usize>(),
-                owner_name,
-            ));
-        }
+    {
+        let owner_name = empires
+            .owner_of_system(system.id)
+            .map(|owner| owner.name())
+            .unwrap_or("Unclaimed");
+        response.on_hover_text(format!(
+            "{} · {}\n{} planets · {} moons\n{} · Double-click to enter",
+            system.name,
+            system.star_class.label(),
+            system.planets.len(),
+            system
+                .planets
+                .iter()
+                .map(|planet| planet.moons.len())
+                .sum::<usize>(),
+            owner_name,
+        ));
     }
 
     interaction
