@@ -60,7 +60,10 @@ impl StellarReachApp {
             }
         };
 
-        match self.session.reset_with_configuration(seed, self.system_count, self.galaxy_shape) {
+        match self
+            .session
+            .reset_with_configuration(seed, self.system_count, self.galaxy_shape)
+        {
             Ok(()) => {
                 self.map_zoom = 1.0;
                 self.map_offset = egui::Vec2::ZERO;
@@ -99,7 +102,8 @@ impl StellarReachApp {
         if let Some(empire) = self.session.empires().empires().first() {
             let capital = empire.capital_system();
             self.focus_system(capital);
-            self.status_message = format!("Focused on the Terran Union capital: system {}.", capital.0);
+            self.status_message =
+                format!("Focused on the Terran Union capital: system {}.", capital.0);
         }
     }
 
@@ -121,9 +125,10 @@ impl StellarReachApp {
 
         let found = self.session.galaxy().systems().iter().find(|system| {
             system.name.to_ascii_lowercase().contains(&query)
-                || system.planets.iter().any(|planet| {
-                    planet.name.to_ascii_lowercase().contains(&query)
-                })
+                || system
+                    .planets
+                    .iter()
+                    .any(|planet| planet.name.to_ascii_lowercase().contains(&query))
         });
 
         if let Some(system_id) = found.map(|system| system.id) {
@@ -165,8 +170,7 @@ impl StellarReachApp {
                     input.key_pressed(egui::Key::Escape),
                     input.key_pressed(egui::Key::M),
                     input.key_pressed(egui::Key::Enter),
-                    input.key_pressed(egui::Key::Home)
-                        || input.key_pressed(egui::Key::Backspace),
+                    input.key_pressed(egui::Key::Home) || input.key_pressed(egui::Key::Backspace),
                     input.key_pressed(egui::Key::Tab),
                     input.modifiers.shift,
                     input.key_pressed(egui::Key::Q),
@@ -368,7 +372,11 @@ impl eframe::App for StellarReachApp {
                                 system.name.clone(),
                                 system.star_class.label(),
                                 system.planets.len(),
-                                system.planets.iter().map(|planet| planet.moons.len()).sum::<usize>(),
+                                system
+                    .planets
+                    .iter()
+                    .map(|planet| planet.moons.len())
+                    .sum::<usize>(),
                             )
                         });
                         if let Some((system_name, star_label, planet_count, moon_count)) =
@@ -477,7 +485,10 @@ impl eframe::App for StellarReachApp {
                     self.status_message = format!("Entered star system {}.", system_id.0);
                 } else if let Some(system_id) = interaction.clicked_system {
                     self.selected_system = Some(system_id);
-                    self.status_message = format!("Selected star system {}. Double-click to enter.", system_id.0);
+                    self.status_message = format!(
+                        "Selected star system {}. Double-click to enter.",
+                        system_id.0
+                    );
                 }
             }
         });
@@ -547,8 +558,8 @@ fn draw_galaxy_map(
         let wheel_delta = ui.input(|input| input.raw_scroll_delta.y);
         if wheel_delta.abs() > 0.01 {
             let previous_zoom = *map_zoom;
-            let next_zoom = (previous_zoom * (wheel_delta * 0.0018).exp())
-                .clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM);
+            let next_zoom =
+                (previous_zoom * (wheel_delta * 0.0018).exp()).clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM);
             if let Some(pointer) = response.hover_pos() {
                 let previous_center = rect.center() + *map_offset;
                 let zoom_ratio = next_zoom / previous_zoom;
@@ -567,10 +578,7 @@ fn draw_galaxy_map(
             .get(&focus_id)
             .and_then(|node| node.position)
         {
-            *map_offset = egui::vec2(
-                -(position.x as f32) * scale,
-                position.y as f32 * scale,
-            );
+            *map_offset = egui::vec2(-(position.x as f32) * scale, position.y as f32 * scale);
         }
     }
     let center = rect.center() + *map_offset;
@@ -755,7 +763,11 @@ fn draw_galaxy_map(
     }
 
     if let Some((system_id, _)) = hovered {
-        if let Some(system) = galaxy.systems().iter().find(|system| system.id == system_id) {
+        if let Some(system) = galaxy
+            .systems()
+            .iter()
+            .find(|system| system.id == system_id)
+        {
             let owner_name = empires
                 .owner_of_system(system.id)
                 .map(|owner| owner.name())
@@ -785,7 +797,10 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
     ui.label("Planetary orbits are shown to scale relative to this system.");
     ui.add_space(8.0);
 
-    let desired_size = egui::vec2(ui.available_width(), (ui.available_height() * 0.62).max(420.0));
+    let desired_size = egui::vec2(
+        ui.available_width(),
+        (ui.available_height() * 0.62).max(420.0),
+    );
     let (response, painter) = ui.allocate_painter(desired_size, egui::Sense::hover());
     let rect = response.rect;
     painter.rect_filled(
@@ -808,7 +823,10 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
         painter.circle_stroke(
             center,
             orbit_radius,
-            egui::Stroke::new(0.8_f32, egui::Color32::from_rgba_unmultiplied(90, 132, 160, 105)),
+            egui::Stroke::new(
+                0.8_f32,
+                egui::Color32::from_rgba_unmultiplied(90, 132, 160, 105),
+            ),
         );
     }
 
@@ -855,12 +873,11 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
             let moon_angle = angle + moon_index as f32 * 1.8;
             let moon_radius = 12.0 + moon_index as f32 * 3.0;
             let moon_position = position
-                + egui::vec2(moon_angle.cos() * moon_radius, moon_angle.sin() * moon_radius);
-            painter.circle_filled(
-                moon_position,
-                1.7,
-                egui::Color32::from_rgb(190, 205, 220),
-            );
+                + egui::vec2(
+                    moon_angle.cos() * moon_radius,
+                    moon_angle.sin() * moon_radius,
+                );
+            painter.circle_filled(moon_position, 1.7, egui::Color32::from_rgb(190, 205, 220));
         }
     }
 
