@@ -492,7 +492,6 @@ impl eframe::App for StellarReachApp {
                 }
             }
         });
-
     }
 }
 
@@ -777,7 +776,11 @@ fn draw_galaxy_map(
                 system.name,
                 system.star_class.label(),
                 system.planets.len(),
-                system.planets.iter().map(|planet| planet.moons.len()).sum::<usize>(),
+                system
+                    .planets
+                    .iter()
+                    .map(|planet| planet.moons.len())
+                    .sum::<usize>(),
                 owner_name,
             ));
         }
