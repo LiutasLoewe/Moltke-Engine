@@ -694,7 +694,7 @@ fn draw_galaxy_map(
         }
 
         let [red, green, blue] = system.star_class.rgb();
-        let depth_alpha = (232_i32 - position.z.abs() * 3).clamp(125, 232) as u8;
+        let depth_alpha = (232_i64 - position.z.abs() * 3).clamp(125, 232) as u8;
         painter.circle_filled(
             screen_position,
             symbol_radius,
@@ -808,7 +808,7 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
         painter.circle_stroke(
             center,
             orbit_radius,
-            egui::Stroke::new(0.8, egui::Color32::from_rgba_unmultiplied(90, 132, 160, 105)),
+            egui::Stroke::new(0.8_f32, egui::Color32::from_rgba_unmultiplied(90, 132, 160, 105)),
         );
     }
 
@@ -826,7 +826,7 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
     painter.circle_stroke(
         center,
         12.0,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 222, 169)),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 222, 169)),
     );
 
     for planet in &system.planets {
