@@ -1,12 +1,13 @@
 use eframe::egui;
 
-use crate::{EmpireState, Galaxy, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT, StarClass};
+use crate::{EmpireState, Galaxy, GalaxyShape, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT};
 
 /// Initial desktop shell for Stellar Reach.
 pub struct StellarReachApp {
     session: GameSession,
     seed_input: String,
     system_count: usize,
+    galaxy_shape: GalaxyShape,
     map_zoom: f32,
     map_offset: egui::Vec2,
     last_drag_pointer: Option<egui::Pos2>,
@@ -19,6 +20,7 @@ impl StellarReachApp {
             session: GameSession::new(42),
             seed_input: "42".to_owned(),
             system_count: crate::DEFAULT_SYSTEM_COUNT,
+            galaxy_shape: GalaxyShape::default(),
             map_zoom: 1.0,
             map_offset: egui::Vec2::ZERO,
             last_drag_pointer: None,
@@ -43,25 +45,40 @@ impl eframe::App for StellarReachApp {
                 ui.label("Galaxy seed:");
                 ui.text_edit_singleline(&mut self.seed_input);
             });
-            ui.add(
-                egui::Slider::new(
-                    &mut self.system_count,
-                    MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
-                )
-                .text("Star systems"),
-            );
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Galaxy shape")
+                    .selected_text(self.galaxy_shape.label())
+                    .show_ui(ui, |ui| {
+                        for shape in GalaxyShape::ALL {
+                            ui.selectable_value(
+                                &mut self.galaxy_shape,
+                                shape,
+                                shape.label(),
+                            );
+                        }
+                    });
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.system_count,
+                        MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                    )
+                    .text("Star systems"),
+                );
+            });
             if ui.button("Generate new galaxy").clicked() {
                 match self.seed_input.trim().parse::<u64>() {
                     Ok(seed) => {
-                        match self
-                            .session
-                            .reset_with_system_count(seed, self.system_count)
-                        {
+                        match self.session.reset_with_configuration(
+                            seed,
+                            self.system_count,
+                            self.galaxy_shape,
+                        ) {
                             Ok(()) => {
                                 self.map_zoom = 1.0;
                                 self.map_offset = egui::Vec2::ZERO;
                                 self.status_message = format!(
-                                    "New campaign initialized: {seed} · {} systems.",
+                                    "New {} galaxy initialized: {seed} · {} systems.",
+                                    self.galaxy_shape.label(),
                                     self.system_count
                                 );
                             }
@@ -80,15 +97,18 @@ impl eframe::App for StellarReachApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Seed: {}", self.session.seed()));
                 ui.separator();
+                ui.label(format!("Shape: {}", self.session.galaxy().shape().label()));
+                ui.separator();
                 ui.label(format!(
                     "Simulation tick: {}",
                     self.session.current_tick().0
                 ));
                 ui.separator();
                 ui.label(format!(
-                    "{} systems · {} planets · {} habitable",
+                    "{} systems · {} planets · {} moons · {} habitable",
                     self.session.galaxy().systems().len(),
                     self.session.galaxy().total_planets(),
+                    self.session.galaxy().total_moons(),
                     self.session.galaxy().habitable_planets()
                 ));
             });
@@ -149,7 +169,7 @@ impl eframe::App for StellarReachApp {
 
             ui.label(
                 egui::RichText::new(
-                    "Milestone 3 · 1,500-system galaxies, empires, species and starting territories",
+                    "Milestone 4 · shaped galaxies, collision-safe star placement and detailed planetary systems",
                 )
                 .small()
                 .weak(),
@@ -233,22 +253,23 @@ fn draw_galaxy_map(
             continue;
         };
 
+        let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.22).clamp(0.7, 2.4);
         if let Some(owner) = empires.owner_of_system(system.id) {
             let [red, green, blue] = owner.color();
-            painter.circle_filled(
+            painter.circle_stroke(
                 to_screen(position),
-                6.4,
-                egui::Color32::from_rgb(red, green, blue),
+                symbol_radius + 0.9,
+                egui::Stroke::new(0.8_f32, egui::Color32::from_rgb(red, green, blue)),
             );
         }
 
         let [red, green, blue] = system.star_class.rgb();
         let color = egui::Color32::from_rgb(red, green, blue);
-        painter.circle_filled(to_screen(position), 3.1, color);
+        painter.circle_filled(to_screen(position), symbol_radius, color);
         painter.circle_stroke(
             to_screen(position),
-            4.8,
-            egui::Stroke::new(0.7_f32, egui::Color32::from_rgb(92, 111, 145)),
+            symbol_radius + 0.35,
+            egui::Stroke::new(0.45_f32, egui::Color32::from_rgb(92, 111, 145)),
         );
     }
 
@@ -277,16 +298,67 @@ fn draw_galaxy_map(
             .owner_of_system(system.id)
             .map(|owner| owner.name())
             .unwrap_or("Unclaimed");
+        let planet_details = system
+            .planets
+            .iter()
+            .map(|planet| {
+                let habitability = if planet.habitable {
+                    "habitable"
+                } else {
+                    "not habitable"
+                };
+                let features = planet
+                    .features
+                    .iter()
+                    .map(|feature| feature.label())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let moon_details = planet
+                    .moons
+                    .iter()
+                    .map(|moon| format!("{} (orbit {})", moon.name, moon.orbital_distance))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let modifier_details = if planet.modifiers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    planet
+                        .modifiers
+                        .iter()
+                        .map(|modifier| format!("{}: {}", modifier.label(), modifier.description()))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                let moon_display = if moon_details.is_empty() {
+                    "none".to_owned()
+                } else {
+                    moon_details
+                };
+                format!(
+                    "{} · {} · size {} · {} · orbit radius {} · phase {}°\n  Moons: {}\n  Features: {}\n  Modifiers: {}",
+                    planet.name,
+                    planet.planet_type.label(),
+                    planet.size,
+                    habitability,
+                    planet.orbital_distance,
+                    planet.orbital_angle_degrees,
+                    moon_display,
+                    features,
+                    modifier_details
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
         response.on_hover_text(format!(
-            "{} · {} · {} planets · {}",
+            "{} · {}\n{} stellar component(s) · {} asteroid belt(s)\n{} planets · {}\n\n{}",
             system.name,
-            star_class_name(system.star_class),
+            system.star_class.label(),
+            system.stellar_components,
+            system.asteroid_belts,
             system.planets.len(),
-            owner_name
+            owner_name,
+            planet_details
         ));
     }
-}
-
-fn star_class_name(star_class: StarClass) -> &'static str {
-    star_class.label()
 }

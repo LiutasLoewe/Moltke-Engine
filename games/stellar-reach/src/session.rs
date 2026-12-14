@@ -5,7 +5,7 @@ use moltke_events::{EventCatalog, EventEngine};
 use moltke_gameplay::{Campaign, GameplayState};
 
 use crate::empires::EmpireState;
-use crate::galaxy::{DEFAULT_SYSTEM_COUNT, Galaxy, GalaxyError};
+use crate::galaxy::{DEFAULT_SYSTEM_COUNT, Galaxy, GalaxyError, GalaxyShape};
 
 /// One playable campaign session backed by Moltke's authoritative simulation.
 pub struct GameSession {
@@ -23,7 +23,15 @@ impl GameSession {
     }
 
     pub fn new_with_system_count(seed: u64, system_count: usize) -> Result<Self, GalaxyError> {
-        let galaxy = Galaxy::generate(seed, system_count)?;
+        Self::new_with_configuration(seed, system_count, GalaxyShape::default())
+    }
+
+    pub fn new_with_configuration(
+        seed: u64,
+        system_count: usize,
+        shape: GalaxyShape,
+    ) -> Result<Self, GalaxyError> {
+        let galaxy = Galaxy::generate_with_shape(seed, system_count, shape)?;
         let empires = EmpireState::generate(&galaxy);
 
         Ok(Self {
@@ -70,7 +78,16 @@ impl GameSession {
         seed: u64,
         system_count: usize,
     ) -> Result<(), GalaxyError> {
-        *self = Self::new_with_system_count(seed, system_count)?;
+        self.reset_with_configuration(seed, system_count, GalaxyShape::default())
+    }
+
+    pub fn reset_with_configuration(
+        &mut self,
+        seed: u64,
+        system_count: usize,
+        shape: GalaxyShape,
+    ) -> Result<(), GalaxyError> {
+        *self = Self::new_with_configuration(seed, system_count, shape)?;
         Ok(())
     }
 }
@@ -100,6 +117,13 @@ mod tests {
             .expect("large campaign should be valid");
         assert_eq!(session.galaxy().systems().len(), 1_500);
         assert_eq!(session.empires().empires().len(), 2);
+    }
+
+    #[test]
+    fn campaign_can_select_a_galaxy_shape() {
+        let session = GameSession::new_with_configuration(123, 120, GalaxyShape::Ring)
+            .expect("ring campaign should be valid");
+        assert_eq!(session.galaxy().shape(), GalaxyShape::Ring);
     }
 
     #[test]
