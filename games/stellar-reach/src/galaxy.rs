@@ -14,12 +14,13 @@ const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
 const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
 const MOON_SUFFIXES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum GalaxyShape {
     Elliptical,
     Ring,
     Spiral2,
     Spiral3,
+    #[default]
     Spiral4,
     Spiral6,
     BarredSpiral,
@@ -55,12 +56,6 @@ impl GalaxyShape {
             Self::Cartwheel => "Cartwheel",
             Self::Spoked => "Spoked",
         }
-    }
-}
-
-impl Default for GalaxyShape {
-    fn default() -> Self {
-        Self::Spiral4
     }
 }
 
