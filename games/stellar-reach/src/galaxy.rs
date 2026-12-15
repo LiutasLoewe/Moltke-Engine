@@ -11,6 +11,7 @@ pub const MIN_SYSTEM_COUNT: usize = 8;
 pub const MAX_SYSTEM_COUNT: usize = 1_500;
 pub const MIN_SYSTEM_SPACING: i64 = 20;
 
+#[cfg(test)]
 const GALAXY_RADIUS: f64 = 1_000.0;
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
 const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
