@@ -563,14 +563,14 @@ fn draw_galaxy_map(
                     star_position - egui::vec2(2.8, 0.0),
                     star_position + egui::vec2(2.8, 0.0),
                 ],
-                egui::Stroke::new(0.45, color),
+                egui::Stroke::new(0.45_f32, color),
             );
             painter.line_segment(
                 [
                     star_position - egui::vec2(0.0, 2.8),
                     star_position + egui::vec2(0.0, 2.8),
                 ],
-                egui::Stroke::new(0.45, color),
+                egui::Stroke::new(0.45_f32, color),
             );
         }
     }
@@ -671,14 +671,14 @@ fn draw_galaxy_map(
             center,
             core_radius,
             egui::Stroke::new(
-                1.0,
+                1.0_f32,
                 egui::Color32::from_rgba_unmultiplied(119, 144, 190, 42),
             ),
         );
         painter.circle_stroke(
             center,
             core_radius * 0.86,
-            egui::Stroke::new(0.7, egui::Color32::from_rgba_unmultiplied(92, 111, 158, 22)),
+            egui::Stroke::new(0.7_f32, egui::Color32::from_rgba_unmultiplied(92, 111, 158, 22)),
         );
     }
 
@@ -847,7 +847,7 @@ fn draw_galaxy_map(
         painter.rect_stroke(
             selection_rect,
             egui::CornerRadius::same(2),
-            egui::Stroke::new(1.0, color),
+            egui::Stroke::new(1.0_f32, color),
             egui::StrokeKind::Inside,
         );
     }
