@@ -83,7 +83,7 @@ impl GalaxyDensityProfile {
     /// The density function below still decides whether that candidate is accepted.
     pub(crate) fn sample_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
         match self.shape {
-            GalaxyShape::Elliptical => sample_uniform_disk(rng)
+            GalaxyShape::Elliptical => sample_uniform_disk(rng),
             GalaxyShape::Ring => {
                 if random_range(rng, 100) < 94 {
                     self.sample_ring_candidate(rng)
