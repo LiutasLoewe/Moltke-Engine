@@ -9,7 +9,8 @@ use moltke_core::{
 pub const DEFAULT_SYSTEM_COUNT: usize = 80;
 pub const MIN_SYSTEM_COUNT: usize = 8;
 pub const MAX_SYSTEM_COUNT: usize = 1_500;
-pub const MIN_SYSTEM_SPACING: i64 = 20;
+pub const MIN_SYSTEM_SPACING: i64 = 24;
+pub const GALACTIC_CORE_EXCLUSION_RADIUS: i64 = 110;
 
 #[cfg(test)]
 const GALAXY_RADIUS: f64 = 1_000.0;
@@ -544,7 +545,9 @@ fn generate_positions(
                 y: y.round() as i64,
                 z: random_signed(rng, 18),
             };
-            if position_is_clear(candidate, &buckets, &positions) {
+            if position_is_outside_core(candidate)
+                && position_is_clear(candidate, &buckets, &positions)
+            {
                 accepted = Some(candidate);
                 break;
             }
@@ -562,6 +565,12 @@ fn generate_positions(
     Ok(positions)
 }
 
+fn position_is_outside_core(position: Position3) -> bool {
+    let radius_squared = i128::from(GALACTIC_CORE_EXCLUSION_RADIUS).pow(2);
+    let distance_squared = i128::from(position.x).pow(2) + i128::from(position.y).pow(2);
+    distance_squared >= radius_squared
+}
+
 fn cell_for(position: Position3) -> (i64, i64) {
     (
         position.x.div_euclid(MIN_SYSTEM_SPACING),
@@ -575,8 +584,6 @@ fn position_is_clear(
     positions: &[Position3],
 ) -> bool {
     let (cell_x, cell_y) = cell_for(position);
-    let minimum_distance_squared = (MIN_SYSTEM_SPACING * MIN_SYSTEM_SPACING) as i128;
-
     for offset_x in -1..=1 {
         for offset_y in -1..=1 {
             let Some(indices) = buckets.get(&(cell_x + offset_x, cell_y + offset_y)) else {
@@ -586,7 +593,11 @@ fn position_is_clear(
                 let existing = positions[*index];
                 let dx = i128::from(position.x) - i128::from(existing.x);
                 let dy = i128::from(position.y) - i128::from(existing.y);
-                if dx * dx + dy * dy < minimum_distance_squared {
+                // Each system owns an equal square selection footprint. Reject candidates
+                // whenever the two axis-aligned footprints would overlap.
+                if dx.abs() < i128::from(MIN_SYSTEM_SPACING)
+                    && dy.abs() < i128::from(MIN_SYSTEM_SPACING)
+                {
                     return false;
                 }
             }
@@ -937,12 +948,31 @@ mod tests {
                 for (right_index, right_position) in
                     positions.iter().enumerate().skip(left_index + 1)
                 {
-                    let distance = distance_squared(*left_position, *right_position);
+                    let dx = (left_position.x - right_position.x).abs();
+                    let dy = (left_position.y - right_position.y).abs();
                     assert!(
-                        distance >= (MIN_SYSTEM_SPACING * MIN_SYSTEM_SPACING) as u64,
-                        "{shape:?} has overlapping systems at indexes {left_index} and {right_index}"
+                        dx >= MIN_SYSTEM_SPACING || dy >= MIN_SYSTEM_SPACING,
+                        "{shape:?} has overlapping square selection areas at indexes {left_index} and {right_index}"
+                    );
+                    assert!(
+                        position_is_outside_core(*left_position),
+                        "{shape:?} placed a system inside the central exclusion zone"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn no_galaxy_shape_places_systems_inside_the_central_exclusion_zone() {
+        for shape in GalaxyShape::ALL {
+            let galaxy = Galaxy::generate_with_shape(4411, 180, shape)
+                .unwrap_or_else(|error| panic!("{shape:?} generation failed: {error}"));
+            for position in positions(&galaxy) {
+                assert!(
+                    position_is_outside_core(position),
+                    "{shape:?} spawned inside the core"
+                );
             }
         }
     }
