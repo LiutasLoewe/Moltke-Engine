@@ -678,7 +678,10 @@ fn draw_galaxy_map(
         painter.circle_stroke(
             center,
             core_radius * 0.86,
-            egui::Stroke::new(0.7_f32, egui::Color32::from_rgba_unmultiplied(92, 111, 158, 22)),
+            egui::Stroke::new(
+                0.7_f32,
+                egui::Color32::from_rgba_unmultiplied(92, 111, 158, 22),
+            ),
         );
     }
 
