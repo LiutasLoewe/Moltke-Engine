@@ -835,9 +835,9 @@ fn draw_galaxy_map(
         let selection_rect = egui::Rect::from_center_size(
             to_screen(position),
             egui::vec2(
-                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
-                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
-                ),
+                SYSTEM_SELECTION_HALF_SIZE * 2.0,
+                SYSTEM_SELECTION_HALF_SIZE * 2.0,
+            ),
         );
         let color = if selected_system == Some(system.id) {
             egui::Color32::from_rgba_unmultiplied(245, 249, 255, 220)
