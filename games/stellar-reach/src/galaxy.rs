@@ -969,7 +969,10 @@ mod tests {
             let galaxy = Galaxy::generate_with_shape(4411, 180, shape)
                 .unwrap_or_else(|error| panic!("{shape:?} generation failed: {error}"));
             for position in positions(&galaxy) {
-                assert!(position_is_outside_core(position), "{shape:?} spawned inside the core");
+                assert!(
+                    position_is_outside_core(position),
+                    "{shape:?} spawned inside the core"
+                );
             }
         }
     }

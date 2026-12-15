@@ -544,7 +544,13 @@ fn draw_galaxy_map(
             6..=35 => 1.05,
             _ => 0.55,
         };
-        let alpha = if size_roll <= 5 { 185 } else if size_roll <= 35 { 105 } else { 48 };
+        let alpha = if size_roll <= 5 {
+            185
+        } else if size_roll <= 35 {
+            105
+        } else {
+            48
+        };
         let color = match index % 13 {
             0 => egui::Color32::from_rgba_unmultiplied(255, 218, 174, alpha),
             1..=3 => egui::Color32::from_rgba_unmultiplied(151, 190, 255, alpha),
@@ -553,11 +559,17 @@ fn draw_galaxy_map(
         painter.circle_filled(star_position, radius, color);
         if size_roll <= 2 {
             painter.line_segment(
-                [star_position - egui::vec2(2.8, 0.0), star_position + egui::vec2(2.8, 0.0)],
+                [
+                    star_position - egui::vec2(2.8, 0.0),
+                    star_position + egui::vec2(2.8, 0.0),
+                ],
                 egui::Stroke::new(0.45, color),
             );
             painter.line_segment(
-                [star_position - egui::vec2(0.0, 2.8), star_position + egui::vec2(0.0, 2.8)],
+                [
+                    star_position - egui::vec2(0.0, 2.8),
+                    star_position + egui::vec2(0.0, 2.8),
+                ],
                 egui::Stroke::new(0.45, color),
             );
         }
@@ -658,7 +670,10 @@ fn draw_galaxy_map(
         painter.circle_stroke(
             center,
             core_radius,
-            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(119, 144, 190, 42)),
+            egui::Stroke::new(
+                1.0,
+                egui::Color32::from_rgba_unmultiplied(119, 144, 190, 42),
+            ),
         );
         painter.circle_stroke(
             center,
@@ -790,7 +805,10 @@ fn draw_galaxy_map(
             let screen_position = to_screen(position);
             let hit_box = egui::Rect::from_center_size(
                 screen_position,
-                egui::vec2(SYSTEM_SELECTION_HALF_SIZE * 2.0, SYSTEM_SELECTION_HALF_SIZE * 2.0),
+                egui::vec2(
+                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
+                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
+                ),
             );
             if hit_box.contains(pointer) {
                 let distance = pointer.distance(screen_position);
@@ -816,7 +834,10 @@ fn draw_galaxy_map(
         };
         let selection_rect = egui::Rect::from_center_size(
             to_screen(position),
-            egui::vec2(SYSTEM_SELECTION_HALF_SIZE * 2.0, SYSTEM_SELECTION_HALF_SIZE * 2.0),
+            egui::vec2(
+                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
+                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
+                ),
         );
         let color = if selected_system == Some(system.id) {
             egui::Color32::from_rgba_unmultiplied(245, 249, 255, 220)
@@ -879,10 +900,10 @@ fn draw_nebula_background(painter: &egui::Painter, rect: egui::Rect, seed: u64) 
     ];
 
     for cloud_index in 0..11_u64 {
-        let hash = seed
-            .wrapping_add((cloud_index + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        let hash = seed.wrapping_add((cloud_index + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
         let x = rect.left() + (((hash >> 17) & 0xFFFF) as f32 / 65_535.0) * rect.width();
-        let y = rect.top() + (((hash.rotate_left(31) >> 17) & 0xFFFF) as f32 / 65_535.0) * rect.height();
+        let y = rect.top()
+            + (((hash.rotate_left(31) >> 17) & 0xFFFF) as f32 / 65_535.0) * rect.height();
         let center = egui::pos2(x, y);
         let width = rect.width() * (0.12 + ((hash >> 8) & 0xFF) as f32 / 255.0 * 0.16);
         let height = rect.height() * (0.07 + ((hash >> 40) & 0xFF) as f32 / 255.0 * 0.12);
