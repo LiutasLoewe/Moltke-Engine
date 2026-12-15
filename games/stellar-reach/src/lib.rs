@@ -1,6 +1,7 @@
 mod app;
 mod empires;
 mod galaxy;
+mod galaxy_density;
 mod session;
 
 pub use app::StellarReachApp;
