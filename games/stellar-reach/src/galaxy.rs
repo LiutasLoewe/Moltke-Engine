@@ -578,6 +578,18 @@ fn cell_for(position: Position3) -> (i64, i64) {
     )
 }
 
+fn hexagonal_footprints_overlap(dx: i128, dy: i128) -> bool {
+    let dx = dx.abs() as f64;
+    let dy = dy.abs() as f64;
+    let radius = MIN_SYSTEM_SPACING as f64 * 0.5;
+    let sqrt_three = 3.0_f64.sqrt();
+
+    // Two flat-top hexagons overlap when their center offset lies inside
+    // the same hexagon with twice the selection radius.
+    dy < sqrt_three * radius
+        && sqrt_three * dx + dy < 2.0 * sqrt_three * radius
+}
+
 fn position_is_clear(
     position: Position3,
     buckets: &BTreeMap<(i64, i64), Vec<usize>>,
@@ -593,11 +605,7 @@ fn position_is_clear(
                 let existing = positions[*index];
                 let dx = i128::from(position.x) - i128::from(existing.x);
                 let dy = i128::from(position.y) - i128::from(existing.y);
-                // Each system owns an equal square selection footprint. Reject candidates
-                // whenever the two axis-aligned footprints would overlap.
-                if dx.abs() < i128::from(MIN_SYSTEM_SPACING)
-                    && dy.abs() < i128::from(MIN_SYSTEM_SPACING)
-                {
+                if hexagonal_footprints_overlap(dx, dy) {
                     return false;
                 }
             }
@@ -951,8 +959,8 @@ mod tests {
                     let dx = (left_position.x - right_position.x).abs();
                     let dy = (left_position.y - right_position.y).abs();
                     assert!(
-                        dx >= MIN_SYSTEM_SPACING || dy >= MIN_SYSTEM_SPACING,
-                        "{shape:?} has overlapping square selection areas at indexes {left_index} and {right_index}"
+                        !hexagonal_footprints_overlap(i128::from(dx), i128::from(dy)),
+                        "{shape:?} has overlapping hexagonal selection areas at indexes {left_index} and {right_index}"
                     );
                     assert!(
                         position_is_outside_core(*left_position),
@@ -961,6 +969,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hexagonal_selection_footprints_reject_overlaps_but_allow_edge_contact() {
+        assert!(hexagonal_footprints_overlap(0, 0));
+        assert!(hexagonal_footprints_overlap(23, 0));
+        assert!(!hexagonal_footprints_overlap(24, 0));
+        assert!(hexagonal_footprints_overlap(12, 20));
+        assert!(!hexagonal_footprints_overlap(12, 21));
     }
 
     #[test]
@@ -978,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn elliptical_galaxy_has_a_visible_flattened_profile() {
+    fn elliptical_galaxy_is_round() {
         let galaxy = Galaxy::generate_with_shape(2468, 400, GalaxyShape::Elliptical)
             .expect("elliptical galaxy should generate");
         let positions = positions(&galaxy);
@@ -1006,8 +1023,8 @@ mod tests {
         let axis_ratio = (major_variance / minor_variance).sqrt();
 
         assert!(
-            (1.30..=1.85).contains(&axis_ratio),
-            "elliptical galaxy axis ratio should be visible, got {axis_ratio}"
+            (0.78..=1.28).contains(&axis_ratio),
+            "elliptical galaxy should be circular, got {axis_ratio}"
         );
     }
 

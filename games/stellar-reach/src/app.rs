@@ -524,11 +524,8 @@ fn draw_galaxy_map(
         egui::Color32::from_rgb(4, 7, 18),
     );
 
-    // Layered, seeded nebula clouds create depth while staying behind all map symbols.
-    draw_nebula_background(&painter, rect, galaxy.seed());
-
-    // A denser multi-scale starfield: faint distant stars, brighter foreground stars and warm stars.
-    for index in 0..720_u64 {
+    // A deterministic starfield and layered nebula give the map depth without heavy textures.
+    for index in 0..220_u64 {
         let hash = galaxy
             .seed()
             .wrapping_add(index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -538,41 +535,13 @@ fn draw_galaxy_map(
             rect.left() + x_fraction * rect.width(),
             rect.top() + y_fraction * rect.height(),
         );
-        let size_roll = (hash.rotate_left(11) & 0xFF) as u8;
-        let radius = match size_roll {
-            0..=5 => 1.8,
-            6..=35 => 1.05,
-            _ => 0.55,
-        };
-        let alpha = if size_roll <= 5 {
-            185
-        } else if size_roll <= 35 {
-            105
-        } else {
-            48
-        };
-        let color = match index % 13 {
-            0 => egui::Color32::from_rgba_unmultiplied(255, 218, 174, alpha),
-            1..=3 => egui::Color32::from_rgba_unmultiplied(151, 190, 255, alpha),
-            _ => egui::Color32::from_rgba_unmultiplied(204, 216, 245, alpha),
-        };
-        painter.circle_filled(star_position, radius, color);
-        if size_roll <= 2 {
-            painter.line_segment(
-                [
-                    star_position - egui::vec2(2.8, 0.0),
-                    star_position + egui::vec2(2.8, 0.0),
-                ],
-                egui::Stroke::new(0.45_f32, color),
-            );
-            painter.line_segment(
-                [
-                    star_position - egui::vec2(0.0, 2.8),
-                    star_position + egui::vec2(0.0, 2.8),
-                ],
-                egui::Stroke::new(0.45_f32, color),
-            );
-        }
+        let radius = if index % 17 == 0 { 1.35 } else { 0.65 };
+        let alpha = if index % 11 == 0 { 105 } else { 48 };
+        painter.circle_filled(
+            star_position,
+            radius,
+            egui::Color32::from_rgba_unmultiplied(155, 175, 220, alpha),
+        );
     }
 
     let mut max_x = 1.0_f32;
@@ -731,6 +700,10 @@ fn draw_galaxy_map(
     }
 
     let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.85, 4.0);
+    // Flat-top hexagons use the same world-space footprint that the generator reserves.
+    let system_hex_radius =
+        (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).clamp(1.5, 12.0);
+
     for system in galaxy.systems() {
         let Some(position) = galaxy
             .graph()
@@ -741,33 +714,48 @@ fn draw_galaxy_map(
             continue;
         };
         let screen_position = to_screen(position);
+        let [star_red, star_green, star_blue] = system.star_class.rgb();
 
-        if let Some(owner) = empires.owner_of_system(system.id) {
-            let [red, green, blue] = owner.color();
-            painter.circle_stroke(
-                screen_position,
-                symbol_radius + 2.0,
-                egui::Stroke::new(
-                    1.0_f32,
-                    egui::Color32::from_rgba_unmultiplied(red, green, blue, 215),
+        let (marker_red, marker_green, marker_blue, marker_alpha) =
+            if let Some(owner) = empires.owner_of_system(system.id) {
+                let [red, green, blue] = owner.color();
+                (red, green, blue, 112)
+            } else {
+                (star_red, star_green, star_blue, 72)
+            };
+        let marker_fill = egui::Color32::from_rgba_unmultiplied(5, 10, 22, 38);
+        painter.add(egui::Shape::convex_polygon(
+            hexagon_vertices(screen_position, system_hex_radius),
+            marker_fill,
+            egui::Stroke::new(
+                0.7_f32,
+                egui::Color32::from_rgba_unmultiplied(
+                    marker_red,
+                    marker_green,
+                    marker_blue,
+                    marker_alpha,
                 ),
-            );
-        }
+            ),
+        ));
 
         if selected_system == Some(system.id) {
-            painter.circle_stroke(
-                screen_position,
-                symbol_radius + 5.0,
-                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 255, 255)),
-            );
+            painter.add(egui::Shape::convex_polygon(
+                hexagon_vertices(screen_position, system_hex_radius),
+                egui::Color32::TRANSPARENT,
+                egui::Stroke::new(1.35_f32, egui::Color32::from_rgb(255, 255, 255)),
+            ));
         }
 
-        let [red, green, blue] = system.star_class.rgb();
         let depth_alpha = (232_i64 - position.z.abs() * 3).clamp(125, 232) as u8;
         painter.circle_filled(
             screen_position,
             symbol_radius,
-            egui::Color32::from_rgba_unmultiplied(red, green, blue, depth_alpha),
+            egui::Color32::from_rgba_unmultiplied(
+                star_red,
+                star_green,
+                star_blue,
+                depth_alpha,
+            ),
         );
         if system.star_class == crate::StarClass::BlackHole {
             painter.circle_stroke(
@@ -792,8 +780,7 @@ fn draw_galaxy_map(
         camera.last_drag_pointer = None;
     }
 
-    // Every system uses the same square selection footprint, independent of star class.
-    const SYSTEM_SELECTION_HALF_SIZE: f32 = 9.0;
+    // Hit testing follows the same regular hexagon shown around every star system.
     let mut hovered: Option<(NodeId, f32)> = None;
     if let Some(pointer) = response.hover_pos() {
         for system in galaxy.systems() {
@@ -806,14 +793,7 @@ fn draw_galaxy_map(
                 continue;
             };
             let screen_position = to_screen(position);
-            let hit_box = egui::Rect::from_center_size(
-                screen_position,
-                egui::vec2(
-                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
-                    SYSTEM_SELECTION_HALF_SIZE * 2.0,
-                ),
-            );
-            if hit_box.contains(pointer) {
+            if point_in_flat_top_hexagon(pointer, screen_position, system_hex_radius) {
                 let distance = pointer.distance(screen_position);
                 if hovered.is_none_or(|(_, closest_distance)| distance < closest_distance) {
                     hovered = Some((system.id, distance));
@@ -822,37 +802,20 @@ fn draw_galaxy_map(
         }
     }
 
-    // Make the equal-sized hit areas visible only for the selected or hovered system.
-    for system in galaxy.systems() {
-        if selected_system != Some(system.id) && hovered.is_none_or(|(id, _)| id != system.id) {
-            continue;
-        }
-        let Some(position) = galaxy
+    // Highlight the hovered hex without changing its size or shape.
+    if let Some((hovered_id, _)) = hovered
+        && selected_system != Some(hovered_id)
+        && let Some(position) = galaxy
             .graph()
             .nodes()
-            .get(&system.id)
+            .get(&hovered_id)
             .and_then(|node| node.position)
-        else {
-            continue;
-        };
-        let selection_rect = egui::Rect::from_center_size(
-            to_screen(position),
-            egui::vec2(
-                SYSTEM_SELECTION_HALF_SIZE * 2.0,
-                SYSTEM_SELECTION_HALF_SIZE * 2.0,
-            ),
-        );
-        let color = if selected_system == Some(system.id) {
-            egui::Color32::from_rgba_unmultiplied(245, 249, 255, 220)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(125, 210, 230, 150)
-        };
-        painter.rect_stroke(
-            selection_rect,
-            egui::CornerRadius::same(2),
-            egui::Stroke::new(1.0_f32, color),
-            egui::StrokeKind::Inside,
-        );
+    {
+        painter.add(egui::Shape::convex_polygon(
+            hexagon_vertices(to_screen(position), system_hex_radius),
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.25_f32, egui::Color32::from_rgb(125, 210, 230)),
+        ));
     }
 
     let double_clicked = response.double_clicked();
@@ -893,51 +856,24 @@ fn draw_galaxy_map(
     interaction
 }
 
-fn draw_nebula_background(painter: &egui::Painter, rect: egui::Rect, seed: u64) {
-    let palette = [
-        [65_u8, 73_u8, 164_u8],
-        [104, 49, 157],
-        [35, 104, 151],
-        [137, 54, 119],
-        [48, 91, 135],
-    ];
+fn hexagon_vertices(center: egui::Pos2, radius: f32) -> Vec<egui::Pos2> {
+    (0..6)
+        .map(|side| {
+            let angle = side as f32 * std::f32::consts::TAU / 6.0;
+            center + egui::vec2(radius * angle.cos(), radius * angle.sin())
+        })
+        .collect()
+}
 
-    for cloud_index in 0..11_u64 {
-        let hash = seed.wrapping_add((cloud_index + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
-        let x = rect.left() + (((hash >> 17) & 0xFFFF) as f32 / 65_535.0) * rect.width();
-        let y = rect.top()
-            + (((hash.rotate_left(31) >> 17) & 0xFFFF) as f32 / 65_535.0) * rect.height();
-        let center = egui::pos2(x, y);
-        let width = rect.width() * (0.12 + ((hash >> 8) & 0xFF) as f32 / 255.0 * 0.16);
-        let height = rect.height() * (0.07 + ((hash >> 40) & 0xFF) as f32 / 255.0 * 0.12);
-        let angle = ((hash.rotate_left(7) & 0xFFFF) as f32 / 65_535.0 - 0.5) * 1.1;
-        let (sin, cos) = angle.sin_cos();
-        let color = palette[cloud_index as usize % palette.len()];
+fn point_in_flat_top_hexagon(point: egui::Pos2, center: egui::Pos2, radius: f32) -> bool {
+    let relative = point - center;
+    let dx = relative.x.abs();
+    let dy = relative.y.abs();
+    let sqrt_three = 3.0_f32.sqrt();
 
-        // Several broad, low-alpha ellipses approximate soft volumetric nebula layers.
-        for layer in (0..5).rev() {
-            let fraction = 1.0 - layer as f32 * 0.145;
-            let rx = width * fraction;
-            let ry = height * fraction;
-            let vertices = (0..48)
-                .map(|step| {
-                    let theta = step as f32 * std::f32::consts::TAU / 48.0;
-                    let local_x = rx * theta.cos();
-                    let local_y = ry * theta.sin();
-                    egui::pos2(
-                        center.x + local_x * cos - local_y * sin,
-                        center.y + local_x * sin + local_y * cos,
-                    )
-                })
-                .collect::<Vec<_>>();
-            let alpha = (2 + (4 - layer) * 2) as u8;
-            painter.add(egui::Shape::convex_polygon(
-                vertices,
-                egui::Color32::from_rgba_unmultiplied(color[0], color[1], color[2], alpha),
-                egui::Stroke::NONE,
-            ));
-        }
-    }
+    dx <= radius
+        && dy <= radius * sqrt_three * 0.5
+        && sqrt_three * dx + dy <= sqrt_three * radius
 }
 
 fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
