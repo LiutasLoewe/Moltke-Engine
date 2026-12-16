@@ -586,8 +586,7 @@ fn hexagonal_footprints_overlap(dx: i128, dy: i128) -> bool {
 
     // Two flat-top hexagons overlap when their center offset lies inside
     // the same hexagon with twice the selection radius.
-    dy < sqrt_three * radius
-        && sqrt_three * dx + dy < 2.0 * sqrt_three * radius
+    dy < sqrt_three * radius && sqrt_three * dx + dy < 2.0 * sqrt_three * radius
 }
 
 fn position_is_clear(

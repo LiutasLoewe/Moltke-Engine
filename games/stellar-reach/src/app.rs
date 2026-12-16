@@ -701,8 +701,7 @@ fn draw_galaxy_map(
 
     let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.85, 4.0);
     // Flat-top hexagons use the same world-space footprint that the generator reserves.
-    let system_hex_radius =
-        (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).clamp(1.5, 12.0);
+    let system_hex_radius = (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).clamp(1.5, 12.0);
 
     for system in galaxy.systems() {
         let Some(position) = galaxy
@@ -750,12 +749,7 @@ fn draw_galaxy_map(
         painter.circle_filled(
             screen_position,
             symbol_radius,
-            egui::Color32::from_rgba_unmultiplied(
-                star_red,
-                star_green,
-                star_blue,
-                depth_alpha,
-            ),
+            egui::Color32::from_rgba_unmultiplied(star_red, star_green, star_blue, depth_alpha),
         );
         if system.star_class == crate::StarClass::BlackHole {
             painter.circle_stroke(
@@ -871,9 +865,7 @@ fn point_in_flat_top_hexagon(point: egui::Pos2, center: egui::Pos2, radius: f32)
     let dy = relative.y.abs();
     let sqrt_three = 3.0_f32.sqrt();
 
-    dx <= radius
-        && dy <= radius * sqrt_three * 0.5
-        && sqrt_three * dx + dy <= sqrt_three * radius
+    dx <= radius && dy <= radius * sqrt_three * 0.5 && sqrt_three * dx + dy <= sqrt_three * radius
 }
 
 fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
