@@ -11,19 +11,9 @@ use crate::galaxy::GalaxyShape;
 const GALAXY_RADIUS: f64 = 1_000.0;
 const TAU: f64 = std::f64::consts::TAU;
 
-#[derive(Clone, Copy, Debug)]
-struct DensityBlob {
-    x: f64,
-    y: f64,
-    scale: f64,
-    weight: f64,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct GalaxyDensityProfile {
     shape: GalaxyShape,
-    axis_ratio: f64,
-    orientation: f64,
     bar_angle: f64,
     arm_phase: f64,
     arm_count: u32,
@@ -33,13 +23,10 @@ pub(crate) struct GalaxyDensityProfile {
     core_scale: f64,
     ring_radius: f64,
     ring_width: f64,
-    blobs: Vec<DensityBlob>,
 }
 
 impl GalaxyDensityProfile {
     pub(crate) fn new(rng: &mut DeterministicRng, shape: GalaxyShape) -> Self {
-        let axis_ratio = 0.62 + random_unit(rng) * 0.10;
-        let orientation = random_angle(rng);
         let bar_angle = random_angle(rng);
         let arm_phase = if shape == GalaxyShape::BarredSpiral {
             bar_angle
@@ -73,30 +60,13 @@ impl GalaxyDensityProfile {
         };
         let disk_scale = GALAXY_RADIUS * (0.41 + random_unit(rng) * 0.07);
         let core_scale = GALAXY_RADIUS * (0.14 + random_unit(rng) * 0.045);
-        let ring_radius = 0.72 + random_unit(rng) * 0.07;
-        let ring_width = 0.115 + random_unit(rng) * 0.035;
-
-        // Elliptical galaxies receive a handful of low-amplitude density
-        // components, which subtly break perfect symmetry without creating arms.
-        let mut blobs = Vec::new();
-        if shape == GalaxyShape::Elliptical {
-            let blob_count = 2 + random_range(rng, 4) as usize;
-            for _ in 0..blob_count {
-                let angle = random_angle(rng);
-                let radius = GALAXY_RADIUS * (0.12 + random_unit(rng) * 0.35);
-                blobs.push(DensityBlob {
-                    x: radius * angle.cos(),
-                    y: radius * angle.sin() * axis_ratio,
-                    scale: GALAXY_RADIUS * (0.10 + random_unit(rng) * 0.08),
-                    weight: 0.045 + random_unit(rng) * 0.055,
-                });
-            }
-        }
+        // A narrower, stronger annulus gives Ring galaxies a clearly open centre
+        // and a continuous outer band. The small variation remains seed-deterministic.
+        let ring_radius = 0.75 + random_unit(rng) * 0.03;
+        let ring_width = 0.085 + random_unit(rng) * 0.015;
 
         Self {
             shape,
-            axis_ratio,
-            orientation,
             bar_angle,
             arm_phase,
             arm_count,
@@ -106,7 +76,6 @@ impl GalaxyDensityProfile {
             core_scale,
             ring_radius,
             ring_width,
-            blobs,
         }
     }
 
@@ -114,15 +83,9 @@ impl GalaxyDensityProfile {
     /// The density function below still decides whether that candidate is accepted.
     pub(crate) fn sample_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
         match self.shape {
-            GalaxyShape::Elliptical => {
-                let radius = GALAXY_RADIUS * random_unit(rng).sqrt();
-                let angle = random_angle(rng);
-                let local_x = radius * angle.cos();
-                let local_y = radius * angle.sin() * self.axis_ratio;
-                rotate(local_x, local_y, self.orientation)
-            }
+            GalaxyShape::Elliptical => sample_uniform_disk(rng),
             GalaxyShape::Ring => {
-                if random_range(rng, 100) < 68 {
+                if random_range(rng, 100) < 94 {
                     self.sample_ring_candidate(rng)
                 } else {
                     sample_uniform_disk(rng)
@@ -150,7 +113,7 @@ impl GalaxyDensityProfile {
         // The sum of two uniform samples gives a triangular radial profile
         // around the ring instead of a hard-edged circular band.
         let offset =
-            (random_unit(rng) + random_unit(rng) - 1.0) * self.ring_width * GALAXY_RADIUS * 1.7;
+            (random_unit(rng) + random_unit(rng) - 1.0) * self.ring_width * GALAXY_RADIUS * 1.35;
         let radius =
             (self.ring_radius * GALAXY_RADIUS + offset).clamp(GALAXY_RADIUS * 0.05, GALAXY_RADIUS);
         let angle = random_angle(rng);
@@ -178,30 +141,12 @@ impl GalaxyDensityProfile {
     }
 
     fn elliptical_density(&self, x: f64, y: f64) -> f64 {
-        let (local_x, local_y) = rotate(x, y, -self.orientation);
-        let elliptical_radius = local_x.hypot(local_y / self.axis_ratio);
-        let effective_radius = GALAXY_RADIUS * 0.28;
-        let normalized_radius = (elliptical_radius / effective_radius).max(0.01);
-
-        // de Vaucouleurs/Sersic n=4 radial profile. The central value is
-        // capped at one; the extended wings create a visible stellar halo.
-        let sersic = (-7.669 * (normalized_radius.powf(0.25) - 1.0))
-            .exp()
-            .min(1.0);
-
-        let blob_density = self
-            .blobs
-            .iter()
-            .map(|blob| {
-                let dx = local_x - blob.x;
-                let dy = (local_y - blob.y) / self.axis_ratio;
-                let distance_squared = dx * dx + dy * dy;
-                blob.weight * (-0.5 * distance_squared / blob.scale.powi(2)).exp()
-            })
-            .sum::<f64>();
-
-        let halo = 0.018 * (-elliptical_radius / (GALAXY_RADIUS * 0.95)).exp();
-        (0.92 * sersic + blob_density + halo).clamp(0.0, 1.0)
+        // Stellaris-style Elliptical is a round, evenly filled disk, not a flattened oval.
+        // A mild radial bulge adds depth without pulling the outline into an ellipse.
+        let normalized_radius = (x.hypot(y) / GALAXY_RADIUS).clamp(0.0, 1.0);
+        let disk = (-0.75 * normalized_radius).exp();
+        let central_bulge = (-2.2 * (normalized_radius / 0.28).powi(2)).exp();
+        (0.76 + 0.15 * disk + 0.09 * central_bulge).clamp(0.0, 1.0)
     }
 
     fn spiral_density(&self, x: f64, y: f64, radius: f64, starburst: bool) -> f64 {
@@ -255,12 +200,14 @@ impl GalaxyDensityProfile {
     }
 
     fn ring_density(&self, radius: f64) -> f64 {
+        let normalized_radius = radius / GALAXY_RADIUS;
         let ring = (-0.5
-            * ((radius / GALAXY_RADIUS - self.ring_radius) / self.ring_width.max(0.01)).powi(2))
+            * ((normalized_radius - self.ring_radius) / self.ring_width.max(0.01)).powi(2))
         .exp();
-        let central_hole = 0.045 * (-2.0 * (radius / (GALAXY_RADIUS * 0.18)).powi(2)).exp();
-        let halo = 0.025 * (-radius / (GALAXY_RADIUS * 0.95)).exp();
-        (0.92 * ring + central_hole + halo).clamp(0.0, 1.0)
+        // Keep the inner disk sparse so the annulus reads as a distinct ring.
+        let inner_haze = 0.0015 * (-2.0 * (normalized_radius / 0.42).powi(2)).exp();
+        let outer_halo = 0.003 * (-normalized_radius / 1.1).exp();
+        (0.99 * ring + inner_haze + outer_halo).clamp(0.0, 1.0)
     }
 
     fn cartwheel_density(&self, x: f64, y: f64, radius: f64) -> f64 {
@@ -338,16 +285,18 @@ mod tests {
     }
 
     #[test]
-    fn elliptical_profile_is_centrally_concentrated_and_flattened() {
+    fn elliptical_profile_is_round_and_evenly_distributed() {
         let density = profile(42, GalaxyShape::Elliptical);
-        let center = density.density_for_test(0.0, 0.0);
-        let major_axis_edge = density.density_for_test(GALAXY_RADIUS, 0.0);
-        let minor_axis_edge = density.density_for_test(0.0, GALAXY_RADIUS * density.axis_ratio);
-
-        assert!(center > major_axis_edge * 5.0);
-        assert!(major_axis_edge > 0.0);
-        assert!((0.62..=0.72).contains(&density.axis_ratio));
-        assert!(minor_axis_edge > 0.0);
+        for radius in [100.0, 350.0, 650.0, 900.0] {
+            let east = density.density_for_test(radius, 0.0);
+            let north = density.density_for_test(0.0, radius);
+            let diagonal = density.density_for_test(
+                radius * std::f64::consts::FRAC_1_SQRT_2,
+                radius * std::f64::consts::FRAC_1_SQRT_2,
+            );
+            assert!((east - north).abs() < 1.0e-12);
+            assert!((east - diagonal).abs() < 1.0e-12);
+        }
     }
 
     #[test]
@@ -371,14 +320,20 @@ mod tests {
     }
 
     #[test]
-    fn ring_profile_keeps_a_central_hole() {
+    fn ring_profile_has_a_strong_annulus_and_sparse_inner_disk() {
         let density = profile(5678, GalaxyShape::Ring);
-        let center = density.density_for_test(0.0, 0.0);
-        let ring = density.density_for_test(density.ring_radius * GALAXY_RADIUS, 0.0);
+        let ring_radius = density.ring_radius * GALAXY_RADIUS;
+        let ring = density.density_for_test(ring_radius, 0.0);
+        let inner = density.density_for_test(ring_radius * 0.55, 0.0);
+        let outer = density.density_for_test(ring_radius + GALAXY_RADIUS * 0.24, 0.0);
 
         assert!(
-            ring > center * 5.0,
-            "ring density {ring} should exceed central density {center}"
+            ring > inner * 8.0,
+            "ring density {ring} should exceed inner density {inner}"
+        );
+        assert!(
+            ring > outer * 5.0,
+            "ring density {ring} should exceed outer density {outer}"
         );
     }
 }
