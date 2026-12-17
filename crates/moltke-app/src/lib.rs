@@ -693,6 +693,9 @@ impl MoltkeApp {
             for edge in &snapshot.edges {
                 if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to))
                 {
+                    if !Rect::from_two_pos(*from, *to).expand(2.0).intersects(rect) {
+                        continue;
+                    }
                     painter.line_segment(
                         [*from, *to],
                         Stroke::new(2.0_f32, Color32::from_rgb(120, 139, 158)),
@@ -705,6 +708,9 @@ impl MoltkeApp {
             let Some(position) = positions.get(&node.id) else {
                 continue;
             };
+            if !rect.expand(64.0).contains(*position) {
+                continue;
+            }
             let selected = self.selected_node == Some(node.id);
             let color = Color32::from_rgba_unmultiplied(
                 node.style.fill_rgba[0],

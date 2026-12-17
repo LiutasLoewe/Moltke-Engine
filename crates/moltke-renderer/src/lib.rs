@@ -201,6 +201,8 @@ pub struct MapMesh {
     node_positions: BTreeMap<NodeId, [f32; 2]>,
     node_count: usize,
     edge_count: usize,
+    visible_node_count: usize,
+    visible_edge_count: usize,
     background_rgba: [u8; 4],
 }
 
@@ -215,6 +217,14 @@ impl MapMesh {
 
     pub fn edge_count(&self) -> usize {
         self.edge_count
+    }
+
+    pub fn visible_node_count(&self) -> usize {
+        self.visible_node_count
+    }
+
+    pub fn visible_edge_count(&self) -> usize {
+        self.visible_edge_count
     }
 
     pub fn node_instance_count(&self) -> usize {
@@ -249,16 +259,21 @@ pub fn build_map_mesh(
     }
     let mut vertices = Vec::new();
     let mut nodes = Vec::new();
-    let edge_capacity = snapshot
-        .edges
-        .len()
-        .checked_mul(6)
-        .ok_or(RendererError::MeshTooLarge)?;
-    if edge_capacity > u32::MAX as usize || snapshot.nodes.len() > u32::MAX as usize {
-        return Err(RendererError::MeshTooLarge);
-    }
-    vertices.reserve(edge_capacity);
-    nodes.reserve(snapshot.nodes.len());
+    // Keep initial allocations bounded: a zoomed-in view may only need a
+    // small fraction of a large scenario's edges and nodes.
+    vertices.reserve(snapshot.edges.len().min(1_024) * 6);
+    nodes.reserve(snapshot.nodes.len().min(1_024));
+    let edge_margin = [
+        settings.edge_width_px.max(0.5) / viewport[0] as f32,
+        settings.edge_width_px.max(0.5) / viewport[1] as f32,
+    ];
+    let node_radius_px = settings.node_radius_px + settings.border_width_px;
+    let node_margin = [
+        node_radius_px * 2.0 / viewport[0] as f32,
+        node_radius_px * 2.0 / viewport[1] as f32,
+    ];
+    let mut visible_edge_count = 0;
+    let mut visible_node_count = 0;
 
     for edge in &snapshot.edges {
         let from = positions
@@ -269,6 +284,9 @@ pub fn build_map_mesh(
             .get(&edge.to)
             .copied()
             .ok_or(RendererError::MissingNode(edge.to))?;
+        if !segment_intersects_viewport(from, to, edge_margin) {
+            continue;
+        }
         push_segment(
             &mut vertices,
             from,
@@ -277,6 +295,7 @@ pub fn build_map_mesh(
             settings.edge_rgba,
             viewport,
         );
+        visible_edge_count += 1;
     }
 
     for node in &snapshot.nodes {
@@ -284,8 +303,11 @@ pub fn build_map_mesh(
             .get(&node.id)
             .copied()
             .ok_or(RendererError::MissingNode(node.id))?;
-        let outer_radius_px = settings.node_radius_px + settings.border_width_px;
-        if outer_radius_px > 0.0 {
+        if !point_intersects_viewport(center, node_margin) {
+            continue;
+        }
+        visible_node_count += 1;
+        if node_radius_px > 0.0 {
             let fill_color = node
                 .style
                 .fill_rgba
@@ -297,10 +319,10 @@ pub fn build_map_mesh(
             nodes.push(NodeInstance {
                 center,
                 radius: [
-                    outer_radius_px * 2.0 / viewport[0] as f32,
-                    outer_radius_px * 2.0 / viewport[1] as f32,
+                    node_radius_px * 2.0 / viewport[0] as f32,
+                    node_radius_px * 2.0 / viewport[1] as f32,
                 ],
-                inner_scale: settings.node_radius_px / outer_radius_px,
+                inner_scale: settings.node_radius_px / node_radius_px,
                 fill_color,
                 border_color,
             });
@@ -316,8 +338,24 @@ pub fn build_map_mesh(
         node_positions: positions,
         node_count: snapshot.nodes.len(),
         edge_count: snapshot.edges.len(),
+        visible_node_count,
+        visible_edge_count,
         background_rgba: settings.background_rgba,
     })
+}
+
+fn point_intersects_viewport(point: [f32; 2], margin: [f32; 2]) -> bool {
+    point[0] >= -1.0 - margin[0]
+        && point[0] <= 1.0 + margin[0]
+        && point[1] >= -1.0 - margin[1]
+        && point[1] <= 1.0 + margin[1]
+}
+
+fn segment_intersects_viewport(start: [f32; 2], end: [f32; 2], margin: [f32; 2]) -> bool {
+    start[0].max(end[0]) >= -1.0 - margin[0]
+        && start[0].min(end[0]) <= 1.0 + margin[0]
+        && start[1].max(end[1]) >= -1.0 - margin[1]
+        && start[1].min(end[1]) <= 1.0 + margin[1]
 }
 
 fn projected_positions(
@@ -797,6 +835,48 @@ mod tests {
             assert!((after[0] - (before[0] * 2.0 + 0.25)).abs() < 0.0001);
             assert!((after[1] - (before[1] * 2.0 - 0.5)).abs() < 0.0001);
         }
+    }
+
+    #[test]
+    fn camera_culls_offscreen_geometry_but_keeps_all_node_positions() {
+        let snapshot = MapRenderSnapshot {
+            mode: MapModeId::new("political").expect("valid mode ID"),
+            tick: Tick(0),
+            nodes: vec![node(1, 0, 0), node(2, 10, 0), node(3, 20, 0)],
+            edges: vec![
+                RenderEdge {
+                    id: EdgeId(1),
+                    from: NodeId(1),
+                    to: NodeId(2),
+                    base_cost: 1,
+                    tags: BTreeSet::new(),
+                },
+                RenderEdge {
+                    id: EdgeId(2),
+                    from: NodeId(2),
+                    to: NodeId(3),
+                    base_cost: 1,
+                    tags: BTreeSet::new(),
+                },
+            ],
+        };
+        let mesh = build_map_mesh(
+            &snapshot,
+            [800, 600],
+            RenderSettings {
+                camera_offset: [1.5, 0.0],
+                ..RenderSettings::default()
+            },
+        )
+        .expect("valid culled map mesh");
+
+        assert_eq!(mesh.node_count(), 3);
+        assert_eq!(mesh.edge_count(), 2);
+        assert_eq!(mesh.visible_node_count(), 1);
+        assert_eq!(mesh.visible_edge_count(), 1);
+        assert_eq!(mesh.node_instance_count(), 1);
+        assert_eq!(mesh.vertices().len(), 6);
+        assert_eq!(mesh.node_positions().len(), 3);
     }
 
     #[test]

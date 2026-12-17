@@ -36,7 +36,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `moltke-presentation`: renderer-neutral map snapshots and data-bound UI payloads.
 - `moltke-renderer`: surface-independent `wgpu` 2D/isometric graph rendering for immutable map snapshots, composed in the desktop app through an egui paint callback.
 - `moltke-runtime`: validates Rust system handlers against the TOML schedule, plans each handler against one immutable snapshot, and queues the resulting typed command batch for the next tick.
-- `moltke-app`: WGPU-backed `eframe` desktop shell with interactive map modes, tick controls, province inspection, JSON map/scenario editing, GPU-rendered graph maps, drag-to-pan, and cursor-anchored wheel zoom.
+- `moltke-app`: WGPU-backed `eframe` desktop shell with interactive map modes, tick controls, province inspection, JSON map/scenario editing, viewport-culled GPU graph maps, drag-to-pan, and cursor-anchored wheel zoom.
 - `moltke-net`: transport-independent lockstep coordinator with peer input barriers and bounded state-hash verification history. It does not provide socket transport or rollback.
 
 ## Build
