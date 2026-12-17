@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::galaxy_density::GalaxyDensityProfile;
+use crate::galaxy_density::{
+    GalaxyDensityProfile, REFERENCE_GALAXY_RADIUS, radius_for_system_count,
+};
 
 use moltke_core::{
     DeterministicRng, EdgeId, GraphError, MapEdge, MapGraph, MapNode, NodeId, Position3,
@@ -12,9 +14,9 @@ pub const MAX_SYSTEM_COUNT: usize = 1_500;
 pub const MIN_SYSTEM_SPACING: i64 = 24;
 pub const GALACTIC_CORE_EXCLUSION_RADIUS: i64 = 110;
 
-#[cfg(test)]
-const GALAXY_RADIUS: f64 = 1_000.0;
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
+const TARGET_SYSTEMS_PER_CONSTELLATION: usize = 24;
+const CONSTELLATION_RELAXATION_STEPS: usize = 6;
 const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
 const MOON_SUFFIXES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
@@ -328,6 +330,8 @@ pub struct StarSystem {
 pub struct Galaxy {
     seed: u64,
     shape: GalaxyShape,
+    radius: i64,
+    core_exclusion_radius: i64,
     systems: Vec<StarSystem>,
     graph: MapGraph,
 }
@@ -347,8 +351,17 @@ impl Galaxy {
         }
 
         let mut rng = DeterministicRng::seeded(seed);
-        let density_profile = GalaxyDensityProfile::new(&mut rng, shape);
-        let positions = generate_positions(&mut rng, &density_profile, system_count)?;
+        let radius = radius_for_system_count(system_count);
+        let core_scale = radius / REFERENCE_GALAXY_RADIUS;
+        let core_exclusion_radius =
+            (GALACTIC_CORE_EXCLUSION_RADIUS as f64 * core_scale).round() as i64;
+        let density_profile = GalaxyDensityProfile::new(&mut rng, shape, radius);
+        let positions = generate_positions(
+            &mut rng,
+            &density_profile,
+            system_count,
+            core_exclusion_radius,
+        )?;
         let mut graph = MapGraph::default();
         let mut systems = Vec::with_capacity(system_count);
         let mut next_planet_id = 1_u32;
@@ -472,6 +485,8 @@ impl Galaxy {
         Ok(Self {
             seed,
             shape,
+            radius: radius.round() as i64,
+            core_exclusion_radius,
             systems,
             graph,
         })
@@ -483,6 +498,14 @@ impl Galaxy {
 
     pub fn shape(&self) -> GalaxyShape {
         self.shape
+    }
+
+    pub fn radius(&self) -> i64 {
+        self.radius
+    }
+
+    pub fn core_exclusion_radius(&self) -> i64 {
+        self.core_exclusion_radius
     }
 
     pub fn systems(&self) -> &[StarSystem] {
@@ -527,6 +550,7 @@ fn generate_positions(
     rng: &mut DeterministicRng,
     profile: &GalaxyDensityProfile,
     count: usize,
+    core_exclusion_radius: i64,
 ) -> Result<Vec<Position3>, GalaxyError> {
     let mut positions = Vec::with_capacity(count);
     let mut buckets: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
@@ -545,7 +569,7 @@ fn generate_positions(
                 y: y.round() as i64,
                 z: random_signed(rng, 18),
             };
-            if position_is_outside_core(candidate)
+            if position_is_outside_core(candidate, core_exclusion_radius)
                 && position_is_clear(candidate, &buckets, &positions)
             {
                 accepted = Some(candidate);
@@ -565,8 +589,8 @@ fn generate_positions(
     Ok(positions)
 }
 
-fn position_is_outside_core(position: Position3) -> bool {
-    let radius_squared = i128::from(GALACTIC_CORE_EXCLUSION_RADIUS).pow(2);
+fn position_is_outside_core(position: Position3, core_exclusion_radius: i64) -> bool {
+    let radius_squared = i128::from(core_exclusion_radius).pow(2);
     let distance_squared = i128::from(position.x).pow(2) + i128::from(position.y).pow(2);
     distance_squared >= radius_squared
 }
@@ -780,49 +804,122 @@ fn retain_two_nearest(nearest: &mut [Option<(u64, usize)>; 2], candidate: (u64, 
     }
 }
 
-fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), GalaxyError> {
-    let count = positions.len();
-    let mut nearest_neighbors = vec![[None, None]; count];
+/// Deterministic farthest-point seeding followed by Lloyd-style centroid passes.
+/// Anchors stay in their original group so no constellation can become empty.
+fn build_constellations(positions: &[Position3]) -> (Vec<Vec<usize>>, Vec<Position3>) {
+    let constellation_count = positions
+        .len()
+        .div_ceil(TARGET_SYSTEMS_PER_CONSTELLATION)
+        .clamp(2, 64)
+        .min(positions.len());
 
-    // Keep only two nearest neighbors per system rather than sorting every possible edge.
-    for from in 0..count {
-        for to in (from + 1)..count {
-            let distance = distance_squared(positions[from], positions[to]);
-            retain_two_nearest(&mut nearest_neighbors[from], (distance, to));
-            retain_two_nearest(&mut nearest_neighbors[to], (distance, from));
+    let mut anchors = vec![0_usize];
+    while anchors.len() < constellation_count {
+        let next_anchor = (0..positions.len())
+            .filter(|candidate| !anchors.contains(candidate))
+            .max_by_key(|candidate| {
+                let nearest_distance = anchors
+                    .iter()
+                    .map(|anchor| distance_squared(positions[*candidate], positions[*anchor]))
+                    .min()
+                    .unwrap_or(0);
+                (nearest_distance, *candidate)
+            })
+            .expect("there are enough systems for every constellation anchor");
+        anchors.push(next_anchor);
+    }
+
+    let mut centers = anchors
+        .iter()
+        .map(|index| positions[*index])
+        .collect::<Vec<_>>();
+    for _ in 0..CONSTELLATION_RELAXATION_STEPS {
+        let constellations = assign_constellations(positions, &anchors, &centers);
+        for (cluster_index, members) in constellations.iter().enumerate() {
+            let member_count = members.len() as i128;
+            let sum_x = members
+                .iter()
+                .map(|index| i128::from(positions[*index].x))
+                .sum::<i128>();
+            let sum_y = members
+                .iter()
+                .map(|index| i128::from(positions[*index].y))
+                .sum::<i128>();
+            let sum_z = members
+                .iter()
+                .map(|index| i128::from(positions[*index].z))
+                .sum::<i128>();
+            centers[cluster_index] = Position3 {
+                x: (sum_x / member_count) as i64,
+                y: (sum_y / member_count) as i64,
+                z: (sum_z / member_count) as i64,
+            };
         }
     }
 
-    let mut connections = BTreeSet::new();
-    for (from, nearest) in nearest_neighbors.into_iter().enumerate() {
-        for (_, to) in nearest.into_iter().flatten() {
-            connections.insert((from.min(to), from.max(to)));
+    let constellations = assign_constellations(positions, &anchors, &centers);
+    (constellations, centers)
+}
+
+fn assign_constellations(
+    positions: &[Position3],
+    anchors: &[usize],
+    centers: &[Position3],
+) -> Vec<Vec<usize>> {
+    let mut constellations = vec![Vec::new(); centers.len()];
+    for (system_index, position) in positions.iter().enumerate() {
+        if let Some(anchor_cluster) = anchors.iter().position(|anchor| *anchor == system_index) {
+            constellations[anchor_cluster].push(system_index);
+            continue;
         }
+
+        let cluster_index = centers
+            .iter()
+            .enumerate()
+            .min_by_key(|(cluster_index, center)| {
+                (distance_squared(*position, **center), *cluster_index)
+            })
+            .map(|(cluster_index, _)| cluster_index)
+            .expect("at least one constellation center exists");
+        constellations[cluster_index].push(system_index);
+    }
+    constellations
+}
+
+/// Adds a deterministic dense Prim MST over a subset of positions.
+fn connect_minimum_spanning_tree(
+    members: &[usize],
+    positions: &[Position3],
+    connections: &mut BTreeSet<(usize, usize)>,
+) {
+    if members.len() < 2 {
+        return;
     }
 
-    // Dense Prim's algorithm creates a minimum spanning tree without materializing all edges.
-    let mut selected = vec![false; count];
-    let mut best_distance = vec![u64::MAX; count];
-    let mut best_parent = vec![None; count];
+    let mut selected = vec![false; members.len()];
+    let mut best_distance = vec![u64::MAX; members.len()];
+    let mut best_parent = vec![None; members.len()];
     best_distance[0] = 0;
 
-    for _ in 0..count {
-        let current = (0..count)
+    for _ in 0..members.len() {
+        let current = (0..members.len())
             .filter(|index| !selected[*index])
             .min_by_key(|index| (best_distance[*index], *index))
-            .expect("a spanning-tree iteration always has an unselected system");
-
+            .expect("a spanning-tree iteration has an unselected member");
         selected[current] = true;
+
         if let Some(parent) = best_parent[current] {
-            connections.insert((current.min(parent), current.max(parent)));
+            let from = members[current];
+            let to = members[parent];
+            connections.insert((from.min(to), from.max(to)));
         }
 
-        for target in 0..count {
+        for target in 0..members.len() {
             if selected[target] {
                 continue;
             }
-
-            let distance = distance_squared(positions[current], positions[target]);
+            let distance =
+                distance_squared(positions[members[current]], positions[members[target]]);
             if distance < best_distance[target]
                 || (distance == best_distance[target]
                     && best_parent[target].is_none_or(|parent| current < parent))
@@ -832,11 +929,72 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
             }
         }
     }
+}
+
+fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), GalaxyError> {
+    if positions.len() < 2 {
+        return Ok(());
+    }
+
+    let (constellations, constellation_centers) = build_constellations(positions);
+    let mut connections = BTreeSet::new();
+    let mut highway_connections = BTreeSet::new();
+
+    // Dense local connections inside each constellation.
+    for members in &constellations {
+        let mut nearest_neighbors = vec![[None, None]; members.len()];
+        for left in 0..members.len() {
+            for right in (left + 1)..members.len() {
+                let distance =
+                    distance_squared(positions[members[left]], positions[members[right]]);
+                retain_two_nearest(&mut nearest_neighbors[left], (distance, right));
+                retain_two_nearest(&mut nearest_neighbors[right], (distance, left));
+            }
+        }
+
+        for (local_index, nearest) in nearest_neighbors.into_iter().enumerate() {
+            for (_, neighbor) in nearest.into_iter().flatten() {
+                let from = members[local_index];
+                let to = members[neighbor];
+                connections.insert((from.min(to), from.max(to)));
+            }
+        }
+        connect_minimum_spanning_tree(members, positions, &mut connections);
+    }
+
+    // One sparse set of strategic highways connects the constellation centers.
+    let constellation_indices = (0..constellations.len()).collect::<Vec<_>>();
+    let mut constellation_links = BTreeSet::new();
+    connect_minimum_spanning_tree(
+        &constellation_indices,
+        &constellation_centers,
+        &mut constellation_links,
+    );
+
+    for (left_cluster, right_cluster) in constellation_links {
+        let closest_pair = constellations[left_cluster]
+            .iter()
+            .flat_map(|left| {
+                constellations[right_cluster]
+                    .iter()
+                    .map(move |right| (*left, *right))
+            })
+            .min_by_key(|(left, right)| distance_squared(positions[*left], positions[*right]))
+            .expect("constellations are never empty");
+        let (from, to) = closest_pair;
+        let edge = (from.min(to), from.max(to));
+        connections.insert(edge);
+        highway_connections.insert(edge);
+    }
 
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
         let distance = integer_sqrt(distance_squared(positions[from], positions[to]));
         let cost = u32::try_from(distance / 40 + 1).unwrap_or(u32::MAX).max(1);
+        let mut tags = BTreeSet::from(["hyperlane".to_owned()]);
+        if highway_connections.contains(&(from, to)) {
+            tags.insert("highway".to_owned());
+        }
 
         for (source, target) in [
             (NodeId((from + 1) as u32), NodeId((to + 1) as u32)),
@@ -848,7 +1006,7 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
                     from: source,
                     to: target,
                     base_cost: cost,
-                    tags: BTreeSet::from(["hyperlane".to_owned()]),
+                    tags: tags.clone(),
                 })
                 .map_err(GalaxyError::Graph)?;
             next_edge_id = next_edge_id
@@ -928,6 +1086,23 @@ mod tests {
     }
 
     #[test]
+    fn galaxy_world_radius_scales_with_square_root_of_system_count() {
+        let base = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT).expect("base galaxy");
+        let four_times = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT * 4).expect("larger galaxy");
+
+        assert_eq!(base.radius(), 1_000);
+        assert!(
+            (1_990..=2_010).contains(&four_times.radius()),
+            "four times as many systems should double the radius, got {}",
+            four_times.radius()
+        );
+        assert_eq!(
+            four_times.core_exclusion_radius(),
+            base.core_exclusion_radius() * 2
+        );
+    }
+
+    #[test]
     fn same_seed_and_shape_generate_identical_galaxies() {
         let left = Galaxy::generate_with_shape(12345, DEFAULT_SYSTEM_COUNT, GalaxyShape::Spiral4)
             .expect("valid galaxy");
@@ -962,12 +1137,35 @@ mod tests {
                         "{shape:?} has overlapping hexagonal selection areas at indexes {left_index} and {right_index}"
                     );
                     assert!(
-                        position_is_outside_core(*left_position),
+                        position_is_outside_core(*left_position, galaxy.core_exclusion_radius()),
                         "{shape:?} placed a system inside the central exclusion zone"
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn clustered_hyperlanes_have_sparse_highways_between_constellations() {
+        let galaxy = Galaxy::generate(31415, 400).expect("clustered galaxy");
+        let highway_edges = galaxy
+            .graph()
+            .edges()
+            .values()
+            .filter(|edge| edge.tags.contains("highway"))
+            .count();
+        let all_edges = galaxy.graph().edges().len();
+
+        assert_eq!(highway_edges % 2, 0, "highways are bidirectional");
+        assert!(highway_edges > 0, "constellations need connecting highways");
+        assert!(
+            highway_edges < all_edges / 4,
+            "highways should be a sparse subset of all hyperlanes"
+        );
+        assert!(
+            all_edges > galaxy.systems().len() * 2,
+            "constellations should have a dense local network"
+        );
     }
 
     #[test]
@@ -986,7 +1184,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{shape:?} generation failed: {error}"));
             for position in positions(&galaxy) {
                 assert!(
-                    position_is_outside_core(position),
+                    position_is_outside_core(position, galaxy.core_exclusion_radius()),
                     "{shape:?} spawned inside the core"
                 );
             }
@@ -1036,7 +1234,7 @@ mod tests {
             .iter()
             .filter(|position| {
                 distance_squared(**position, Position3 { x: 0, y: 0, z: 0 })
-                    < (GALAXY_RADIUS as u64 / 3).pow(2)
+                    < (galaxy.radius() as u64 / 3).pow(2)
             })
             .count();
 

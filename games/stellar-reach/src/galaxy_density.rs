@@ -8,12 +8,17 @@ use moltke_core::DeterministicRng;
 
 use crate::galaxy::GalaxyShape;
 
-const GALAXY_RADIUS: f64 = 1_000.0;
+pub(crate) const REFERENCE_GALAXY_RADIUS: f64 = 1_000.0;
 const TAU: f64 = std::f64::consts::TAU;
+
+pub(crate) fn radius_for_system_count(system_count: usize) -> f64 {
+    REFERENCE_GALAXY_RADIUS * (system_count as f64 / crate::DEFAULT_SYSTEM_COUNT as f64).sqrt()
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct GalaxyDensityProfile {
     shape: GalaxyShape,
+    radius: f64,
     bar_angle: f64,
     arm_phase: f64,
     arm_count: u32,
@@ -26,7 +31,7 @@ pub(crate) struct GalaxyDensityProfile {
 }
 
 impl GalaxyDensityProfile {
-    pub(crate) fn new(rng: &mut DeterministicRng, shape: GalaxyShape) -> Self {
+    pub(crate) fn new(rng: &mut DeterministicRng, shape: GalaxyShape, radius: f64) -> Self {
         let bar_angle = random_angle(rng);
         let arm_phase = if shape == GalaxyShape::BarredSpiral {
             bar_angle
@@ -58,8 +63,8 @@ impl GalaxyDensityProfile {
             GalaxyShape::Spoked => 6,
             GalaxyShape::Elliptical | GalaxyShape::Ring => 0,
         };
-        let disk_scale = GALAXY_RADIUS * (0.41 + random_unit(rng) * 0.07);
-        let core_scale = GALAXY_RADIUS * (0.14 + random_unit(rng) * 0.045);
+        let disk_scale = radius * (0.41 + random_unit(rng) * 0.07);
+        let core_scale = radius * (0.14 + random_unit(rng) * 0.045);
         // A narrower, stronger annulus gives Ring galaxies a clearly open centre
         // and a continuous outer band. The small variation remains seed-deterministic.
         let ring_radius = 0.75 + random_unit(rng) * 0.03;
@@ -67,6 +72,7 @@ impl GalaxyDensityProfile {
 
         Self {
             shape,
+            radius,
             bar_angle,
             arm_phase,
             arm_count,
@@ -83,22 +89,22 @@ impl GalaxyDensityProfile {
     /// The density function below still decides whether that candidate is accepted.
     pub(crate) fn sample_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
         match self.shape {
-            GalaxyShape::Elliptical => sample_uniform_disk(rng),
+            GalaxyShape::Elliptical => sample_uniform_disk(rng, self.radius),
             GalaxyShape::Ring => {
                 if random_range(rng, 100) < 94 {
                     self.sample_ring_candidate(rng)
                 } else {
-                    sample_uniform_disk(rng)
+                    sample_uniform_disk(rng, self.radius)
                 }
             }
             GalaxyShape::Cartwheel => {
                 if random_range(rng, 100) < 58 {
                     self.sample_ring_candidate(rng)
                 } else {
-                    sample_uniform_disk(rng)
+                    sample_uniform_disk(rng, self.radius)
                 }
             }
-            _ => sample_uniform_disk(rng),
+            _ => sample_uniform_disk(rng, self.radius),
         }
     }
 
@@ -113,16 +119,16 @@ impl GalaxyDensityProfile {
         // The sum of two uniform samples gives a triangular radial profile
         // around the ring instead of a hard-edged circular band.
         let offset =
-            (random_unit(rng) + random_unit(rng) - 1.0) * self.ring_width * GALAXY_RADIUS * 1.35;
+            (random_unit(rng) + random_unit(rng) - 1.0) * self.ring_width * self.radius * 1.35;
         let radius =
-            (self.ring_radius * GALAXY_RADIUS + offset).clamp(GALAXY_RADIUS * 0.05, GALAXY_RADIUS);
+            (self.ring_radius * self.radius + offset).clamp(self.radius * 0.05, self.radius);
         let angle = random_angle(rng);
         (radius * angle.cos(), radius * angle.sin())
     }
 
     fn density(&self, x: f64, y: f64) -> f64 {
         let radius = x.hypot(y);
-        if radius > GALAXY_RADIUS * 1.05 {
+        if radius > self.radius * 1.05 {
             return 0.0;
         }
 
@@ -143,7 +149,7 @@ impl GalaxyDensityProfile {
     fn elliptical_density(&self, x: f64, y: f64) -> f64 {
         // Stellaris-style Elliptical is a round, evenly filled disk, not a flattened oval.
         // A mild radial bulge adds depth without pulling the outline into an ellipse.
-        let normalized_radius = (x.hypot(y) / GALAXY_RADIUS).clamp(0.0, 1.0);
+        let normalized_radius = (x.hypot(y) / self.radius).clamp(0.0, 1.0);
         let disk = (-0.75 * normalized_radius).exp();
         let central_bulge = (-2.2 * (normalized_radius / 0.28).powi(2)).exp();
         (0.76 + 0.15 * disk + 0.09 * central_bulge).clamp(0.0, 1.0)
@@ -154,7 +160,7 @@ impl GalaxyDensityProfile {
         let core = (-2.0 * (radius / self.core_scale).powi(2)).exp();
         let disk = (-radius / self.disk_scale).exp();
         let emergence = smoothstep(
-            (radius / GALAXY_RADIUS - if starburst { 0.06 } else { 0.13 })
+            (radius / self.radius - if starburst { 0.06 } else { 0.13 })
                 / if starburst { 0.22 } else { 0.24 },
         );
 
@@ -174,7 +180,7 @@ impl GalaxyDensityProfile {
 
         // A faint halo prevents a mathematically empty outer edge but remains
         // sparse compared with the disk and arm components.
-        let halo = 0.012 * (-radius / (GALAXY_RADIUS * 1.25)).exp();
+        let halo = 0.012 * (-radius / (self.radius * 1.25)).exp();
         ((disk_component + bulge_component + bar_component + halo) / 1.85).clamp(0.0, 1.0)
     }
 
@@ -183,9 +189,9 @@ impl GalaxyDensityProfile {
             return 0.0;
         }
 
-        let reference_radius = GALAXY_RADIUS * 0.22;
+        let reference_radius = self.radius * 0.22;
         let spiral_angle = self.arm_phase
-            + self.arm_pitch * ((radius + GALAXY_RADIUS * 0.055) / reference_radius).ln();
+            + self.arm_pitch * ((radius + self.radius * 0.055) / reference_radius).ln();
         let arm_spacing = TAU / f64::from(self.arm_count);
         let relative = (theta - spiral_angle).rem_euclid(arm_spacing);
         let distance_to_arm = relative.min(arm_spacing - relative);
@@ -194,13 +200,13 @@ impl GalaxyDensityProfile {
 
     fn bar_density(&self, x: f64, y: f64) -> f64 {
         let (bar_x, bar_y) = rotate(x, y, -self.bar_angle);
-        let along = (bar_x / (GALAXY_RADIUS * 0.35)).powi(2);
-        let across = (bar_y / (GALAXY_RADIUS * 0.075)).powi(2);
+        let along = (bar_x / (self.radius * 0.35)).powi(2);
+        let across = (bar_y / (self.radius * 0.075)).powi(2);
         0.68 * (-0.5 * (along + across)).exp()
     }
 
     fn ring_density(&self, radius: f64) -> f64 {
-        let normalized_radius = radius / GALAXY_RADIUS;
+        let normalized_radius = radius / self.radius;
         let ring = (-0.5
             * ((normalized_radius - self.ring_radius) / self.ring_width.max(0.01)).powi(2))
         .exp();
@@ -212,19 +218,19 @@ impl GalaxyDensityProfile {
 
     fn cartwheel_density(&self, x: f64, y: f64, radius: f64) -> f64 {
         let ring = (-0.5
-            * ((radius / GALAXY_RADIUS - self.ring_radius) / (self.ring_width * 1.25).max(0.01))
+            * ((radius / self.radius - self.ring_radius) / (self.ring_width * 1.25).max(0.01))
                 .powi(2))
         .exp();
         let spokes = angular_spokes(y.atan2(x), 4, 0.105, self.arm_phase);
-        let disk = (-radius / (GALAXY_RADIUS * 0.72)).exp();
-        let core = (-2.0 * (radius / (GALAXY_RADIUS * 0.17)).powi(2)).exp();
+        let disk = (-radius / (self.radius * 0.72)).exp();
+        let core = (-2.0 * (radius / (self.radius * 0.17)).powi(2)).exp();
         (0.66 * ring + 0.34 * disk * spokes + 0.10 * core).clamp(0.0, 1.0)
     }
 
     fn spoked_density(&self, x: f64, y: f64, radius: f64) -> f64 {
         let spokes = angular_spokes(y.atan2(x), 6, self.arm_width, self.arm_phase);
-        let disk = (-radius / (GALAXY_RADIUS * 0.62)).exp();
-        let core = (-2.0 * (radius / (GALAXY_RADIUS * 0.18)).powi(2)).exp();
+        let disk = (-radius / (self.radius * 0.62)).exp();
+        let core = (-2.0 * (radius / (self.radius * 0.18)).powi(2)).exp();
         (disk * (0.11 + 1.55 * spokes) + 0.25 * core).clamp(0.0, 1.0)
     }
 
@@ -236,7 +242,7 @@ impl GalaxyDensityProfile {
     #[cfg(test)]
     fn spiral_arm_angle_for_test(&self, radius: f64) -> f64 {
         self.arm_phase
-            + self.arm_pitch * ((radius + GALAXY_RADIUS * 0.055) / (GALAXY_RADIUS * 0.22)).ln()
+            + self.arm_pitch * ((radius + self.radius * 0.055) / (self.radius * 0.22)).ln()
     }
 }
 
@@ -257,8 +263,8 @@ fn rotate(x: f64, y: f64, angle: f64) -> (f64, f64) {
     (x * cos - y * sin, x * sin + y * cos)
 }
 
-fn sample_uniform_disk(rng: &mut DeterministicRng) -> (f64, f64) {
-    let radius = GALAXY_RADIUS * random_unit(rng).sqrt();
+fn sample_uniform_disk(rng: &mut DeterministicRng, galaxy_radius: f64) -> (f64, f64) {
+    let radius = galaxy_radius * random_unit(rng).sqrt();
     let angle = random_angle(rng);
     (radius * angle.cos(), radius * angle.sin())
 }
@@ -281,7 +287,11 @@ mod tests {
     use super::*;
 
     fn profile(seed: u64, shape: GalaxyShape) -> GalaxyDensityProfile {
-        GalaxyDensityProfile::new(&mut DeterministicRng::seeded(seed), shape)
+        GalaxyDensityProfile::new(
+            &mut DeterministicRng::seeded(seed),
+            shape,
+            REFERENCE_GALAXY_RADIUS,
+        )
     }
 
     #[test]
@@ -302,7 +312,7 @@ mod tests {
     #[test]
     fn spiral_arms_have_higher_density_than_inter_arm_regions() {
         let density = profile(1234, GalaxyShape::Spiral4);
-        let radius = GALAXY_RADIUS * 0.62;
+        let radius = REFERENCE_GALAXY_RADIUS * 0.62;
         let arm_angle = density.spiral_arm_angle_for_test(radius);
         let spacing = TAU / 4.0;
         let arm_density =
@@ -322,10 +332,10 @@ mod tests {
     #[test]
     fn ring_profile_has_a_strong_annulus_and_sparse_inner_disk() {
         let density = profile(5678, GalaxyShape::Ring);
-        let ring_radius = density.ring_radius * GALAXY_RADIUS;
+        let ring_radius = density.ring_radius * REFERENCE_GALAXY_RADIUS;
         let ring = density.density_for_test(ring_radius, 0.0);
         let inner = density.density_for_test(ring_radius * 0.55, 0.0);
-        let outer = density.density_for_test(ring_radius + GALAXY_RADIUS * 0.24, 0.0);
+        let outer = density.density_for_test(ring_radius + REFERENCE_GALAXY_RADIUS * 0.24, 0.0);
 
         assert!(
             ring > inner * 8.0,
