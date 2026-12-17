@@ -501,11 +501,12 @@ impl Galaxy {
                     35_i64 + planet_index as i64 * 12 + random_signed(&mut rng, 6);
                 let orbital_distance = previous_orbit_distance + orbital_spacing;
                 previous_orbit_distance = orbital_distance;
-                let in_habitable_orbit = star_class
-                    .habitable_zone_bounds()
-                    .is_some_and(|(minimum, maximum)| {
-                        (minimum..=maximum).contains(&(orbital_distance as u16))
-                    });
+                let in_habitable_orbit =
+                    star_class
+                        .habitable_zone_bounds()
+                        .is_some_and(|(minimum, maximum)| {
+                            (minimum..=maximum).contains(&(orbital_distance as u16))
+                        });
                 let habitable_chance =
                     star_class.habitable_zone_chance() * stellar_stability_factor / 100;
                 let habitable = planet_type.is_habitable_candidate()
@@ -1439,16 +1440,22 @@ mod tests {
                 previous_orbit = planet.orbital_distance;
                 assert!(!planet.features.is_empty());
             }
-            assert_eq!(system.asteroid_belts as usize, system.asteroid_belt_orbits.len());
-            assert!(system.asteroid_belt_orbits.windows(2).all(|pair| pair[0] < pair[1]));
+            assert_eq!(
+                system.asteroid_belts as usize,
+                system.asteroid_belt_orbits.len()
+            );
+            assert!(
+                system
+                    .asteroid_belt_orbits
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+            );
             for belt_orbit in &system.asteroid_belt_orbits {
                 assert!(system.planets.windows(2).any(|pair| {
-                    pair[0].orbital_distance < *belt_orbit
-                        && *belt_orbit < pair[1].orbital_distance
+                    pair[0].orbital_distance < *belt_orbit && *belt_orbit < pair[1].orbital_distance
                 }));
             }
             for planet in &system.planets {
-
                 let mut previous_moon_orbit = 0;
                 for moon in &planet.moons {
                     assert!(moon_ids.insert(moon.id));

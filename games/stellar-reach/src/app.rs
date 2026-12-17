@@ -1104,11 +1104,7 @@ fn draw_system_view(
                     moon_angle.cos() * moon_orbit_radius,
                     moon_angle.sin() * moon_orbit_radius,
                 );
-            painter.circle_filled(
-                moon_position,
-                1.7,
-                egui::Color32::from_rgb(190, 205, 220),
-            );
+            painter.circle_filled(moon_position, 1.7, egui::Color32::from_rgb(190, 205, 220));
         }
     }
 
