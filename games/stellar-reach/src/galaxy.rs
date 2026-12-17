@@ -1193,7 +1193,10 @@ pub enum GalaxyError {
         actual: usize,
     },
     IdentifierOverflow,
-    SpatialPackingFailed { placed: usize, requested: usize },
+    SpatialPackingFailed {
+        placed: usize,
+        requested: usize,
+    },
     Graph(GraphError),
 }
 
@@ -1294,12 +1297,9 @@ mod tests {
     fn galaxy_world_radius_scales_with_square_root_of_system_count() {
         let base = Galaxy::generate_with_shape(10, DEFAULT_SYSTEM_COUNT, GalaxyShape::Spiral2)
             .expect("base galaxy");
-        let four_times = Galaxy::generate_with_shape(
-            10,
-            DEFAULT_SYSTEM_COUNT * 4,
-            GalaxyShape::Spiral2,
-        )
-        .expect("larger galaxy");
+        let four_times =
+            Galaxy::generate_with_shape(10, DEFAULT_SYSTEM_COUNT * 4, GalaxyShape::Spiral2)
+                .expect("larger galaxy");
 
         assert_eq!(base.radius(), 1_000);
         assert!(
