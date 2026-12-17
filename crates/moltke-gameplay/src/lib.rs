@@ -410,7 +410,7 @@ impl PopulationGroup {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EconomyState {
-    inventory: BTreeMap<(EntityId, ResourceId), i64>,
+    inventory: BTreeMap<EntityId, BTreeMap<ResourceId, i64>>,
     production_rules: BTreeMap<u64, ProductionRule>,
     populations: BTreeMap<EntityId, PopulationGroup>,
 }
@@ -418,7 +418,8 @@ pub struct EconomyState {
 impl EconomyState {
     pub fn stock(&self, owner: EntityId, resource: &ResourceId) -> i64 {
         self.inventory
-            .get(&(owner, resource.clone()))
+            .get(&owner)
+            .and_then(|inventory| inventory.get(resource))
             .copied()
             .unwrap_or(0)
     }
@@ -433,7 +434,10 @@ impl EconomyState {
             return Err(GameplayError::NegativeStock(owner, resource));
         }
         ResourceId::new(resource.as_str())?;
-        self.inventory.insert((owner, resource), amount);
+        self.inventory
+            .entry(owner)
+            .or_default()
+            .insert(resource, amount);
         Ok(())
     }
 
@@ -488,7 +492,7 @@ impl EconomyState {
                         .inventory_updates
                         .get(&key)
                         .copied()
-                        .or_else(|| self.inventory.get(&key).copied())
+                        .or_else(|| self.stock_entry(rule.owner, resource))
                         .unwrap_or(0);
                     let possible =
                         u32::try_from((available / i64::from(*required)).min(i64::from(u32::MAX)))
@@ -513,7 +517,7 @@ impl EconomyState {
                         .inventory_updates
                         .get(&key)
                         .copied()
-                        .or_else(|| self.inventory.get(&key).copied())
+                        .or_else(|| self.stock_entry(rule.owner, &resource))
                         .unwrap_or(0);
                     let amount = i128::from(current)
                         .checked_add(delta)
@@ -544,7 +548,7 @@ impl EconomyState {
                         .inventory_updates
                         .get(&key)
                         .copied()
-                        .or_else(|| self.inventory.get(&key).copied())
+                        .or_else(|| self.stock_entry(group.inventory_owner, resource))
                         .unwrap_or(0);
                     let consumed = requested.min(available);
                     plan.inventory_updates.insert(key, available - consumed);
@@ -562,14 +566,28 @@ impl EconomyState {
     }
 
     fn commit_inventory_updates(&mut self, updates: BTreeMap<(EntityId, ResourceId), i64>) {
-        self.inventory.extend(updates);
+        for ((owner, resource), amount) in updates {
+            self.inventory
+                .entry(owner)
+                .or_default()
+                .insert(resource, amount);
+        }
+    }
+
+    fn stock_entry(&self, owner: EntityId, resource: &ResourceId) -> Option<i64> {
+        self.inventory
+            .get(&owner)
+            .and_then(|inventory| inventory.get(resource))
+            .copied()
     }
 
     pub fn validate(&self) -> Result<(), GameplayError> {
-        for ((_, resource), amount) in &self.inventory {
-            ResourceId::new(resource.as_str())?;
-            if *amount < 0 {
-                return Err(GameplayError::InvalidInventory(resource.clone()));
+        for inventory in self.inventory.values() {
+            for (resource, amount) in inventory {
+                ResourceId::new(resource.as_str())?;
+                if *amount < 0 {
+                    return Err(GameplayError::InvalidInventory(resource.clone()));
+                }
             }
         }
         for (id, rule) in &self.production_rules {
@@ -633,7 +651,7 @@ pub struct PeaceOffer {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiplomacyState {
-    relations: BTreeMap<(EntityId, EntityId), i16>,
+    relations: BTreeMap<EntityId, BTreeMap<EntityId, i16>>,
     treaties: BTreeMap<u64, Treaty>,
     wars: BTreeMap<u64, War>,
     peace_offers: BTreeMap<u64, PeaceOffer>,
@@ -641,7 +659,11 @@ pub struct DiplomacyState {
 
 impl DiplomacyState {
     pub fn relation(&self, from: EntityId, to: EntityId) -> i16 {
-        self.relations.get(&(from, to)).copied().unwrap_or(0)
+        self.relations
+            .get(&from)
+            .and_then(|relations| relations.get(&to))
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn set_relation(
@@ -653,7 +675,7 @@ impl DiplomacyState {
         if !(-10_000..=10_000).contains(&value) {
             return Err(GameplayError::RelationOutOfRange(value));
         }
-        self.relations.insert((from, to), value);
+        self.relations.entry(from).or_default().insert(to, value);
         Ok(())
     }
 
@@ -733,6 +755,7 @@ impl DiplomacyState {
         if self
             .relations
             .values()
+            .flat_map(BTreeMap::values)
             .any(|value| !(-10_000..=10_000).contains(value))
         {
             return Err(GameplayError::InvalidDiplomacyState);
@@ -1075,14 +1098,18 @@ impl LogisticsState {
                 .unwrap_or(i64::MAX);
             let delivered = route.amount.min(available).min(route_capacity);
             if delivered > 0 {
-                economy.inventory.insert(
-                    (route.from_owner, route.resource.clone()),
-                    available - delivered,
-                );
-                let destination = (route.to_owner, route.resource.clone());
-                let destination_stock = economy.inventory.get(&destination).copied().unwrap_or(0);
+                let destination_stock = economy.stock(route.to_owner, &route.resource);
                 if let Some(updated) = destination_stock.checked_add(delivered) {
-                    economy.inventory.insert(destination, updated);
+                    economy
+                        .inventory
+                        .entry(route.from_owner)
+                        .or_default()
+                        .insert(route.resource.clone(), available - delivered);
+                    economy
+                        .inventory
+                        .entry(route.to_owner)
+                        .or_default()
+                        .insert(route.resource.clone(), updated);
                     for (edge_id, count) in &edge_use_counts {
                         if let Some(capacity) = remaining_capacity.get_mut(edge_id) {
                             *capacity -= delivered * i64::from(*count);
@@ -1093,10 +1120,6 @@ impl LogisticsState {
                         delivered,
                         source_remaining: available - delivered,
                     });
-                } else {
-                    economy
-                        .inventory
-                        .insert((route.from_owner, route.resource.clone()), available);
                 }
             } else {
                 results.push(TradeResult {
@@ -1906,5 +1929,56 @@ mod tests {
             .expect("valid peace offer");
         assert_eq!(diplomacy.accept_peace(3).expect("accepted offer").war_id, 7);
         assert!(diplomacy.wars().is_empty());
+    }
+
+    #[test]
+    fn campaign_save_round_trips_core_and_enabled_gameplay_state() {
+        let first = EntityId(1);
+        let second = EntityId(2);
+        let mut gameplay = GameplayState::default();
+        gameplay.enable(GameplayModule::Diplomacy);
+        gameplay
+            .diplomacy
+            .set_relation(first, second, 750)
+            .expect("valid relation");
+        gameplay
+            .diplomacy
+            .declare_war(War {
+                id: 8,
+                casus_belli: "resource_dispute".to_owned(),
+                attackers: BTreeSet::from([first]),
+                defenders: BTreeSet::from([second]),
+                warscore_bp: -125,
+            })
+            .expect("valid war");
+        gameplay
+            .economy
+            .set_stock(
+                first,
+                ResourceId::new("grain").expect("valid resource ID"),
+                250,
+            )
+            .expect("valid stock");
+        let campaign = Campaign::new(Simulation::new(91), gameplay);
+
+        let source = campaign.to_save_json().expect("serialize campaign");
+        let loaded = Campaign::from_save_json(&source).expect("load campaign");
+
+        assert_eq!(loaded.simulation(), campaign.simulation());
+        assert_eq!(loaded.gameplay(), campaign.gameplay());
+    }
+
+    #[test]
+    fn campaign_save_rejects_unknown_envelope_versions() {
+        let campaign = Campaign::new(Simulation::new(91), GameplayState::default());
+        let mut save: serde_json::Value =
+            serde_json::from_str(&campaign.to_save_json().expect("serialize campaign"))
+                .expect("valid campaign JSON");
+        save["format_version"] = serde_json::Value::from(CAMPAIGN_SAVE_VERSION + 1);
+
+        assert!(matches!(
+            Campaign::from_save_json(&serde_json::to_string(&save).expect("serialize fixture")),
+            Err(CampaignSaveError::UnsupportedFormat(2))
+        ));
     }
 }

@@ -36,7 +36,7 @@
 
 **Implemented:** tag-driven GitHub Actions release workflow that validates tests/format/Clippy, builds native Windows x86-64, Linux x86-64, and macOS ARM64 app binaries, and publishes portable archives with documentation and example mods.
 
-**Implemented:** save compatibility tests for formats 3–5, upgrade-on-write coverage, and replay JSON round-trip/checkpoint plus unsupported-version checks.
+**Implemented:** save compatibility tests for formats 3–5, upgrade-on-write coverage, replay JSON round-trip/checkpoint and unsupported-version checks, and campaign save round-trip/version validation.
 
 **Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, signed/notarized binaries and OS-native installer formats, dependency/license inventory, and public modder/developer documentation.
 
