@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const MAX_PACKAGES: usize = 65_536;
 const MAX_DEPENDENCY_DEPTH: usize = 256;
@@ -341,7 +342,7 @@ pub struct ContentFile {
 pub struct MountedFile {
     pub path: String,
     pub source_id: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -354,7 +355,13 @@ pub struct OverrideNotice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct MountedPackage {
     source_id: String,
-    files: Vec<ContentFile>,
+    files: Vec<MountedPackageFile>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct MountedPackageFile {
+    path: String,
+    bytes: Arc<[u8]>,
 }
 
 /// Deterministic, non-cryptographic fingerprint for content compatibility
@@ -399,7 +406,7 @@ impl VirtualFileSystem {
             let mounted = MountedFile {
                 path: path.clone(),
                 source_id: package.source_id.clone(),
-                bytes: source_file.bytes.clone(),
+                bytes: Arc::clone(&source_file.bytes),
             };
             if let Some(previous) = self.files.insert(key, mounted) {
                 self.overrides.push(OverrideNotice {
@@ -465,7 +472,7 @@ impl VirtualFileSystem {
                 let mounted = MountedFile {
                     path: path.clone(),
                     source_id: layer.source_id.clone(),
-                    bytes: source_file.bytes.clone(),
+                    bytes: Arc::clone(&source_file.bytes),
                 };
                 if let Some(previous) = self.files.insert(key, mounted) {
                     self.overrides.push(OverrideNotice {
@@ -487,7 +494,7 @@ impl VirtualFileSystem {
         let Some(file) = self.get(path) else {
             return Ok(None);
         };
-        std::str::from_utf8(&file.bytes)
+        std::str::from_utf8(file.bytes.as_ref())
             .map(Some)
             .map_err(|_| ContentError::InvalidUtf8(file.path.clone()))
     }
@@ -516,7 +523,7 @@ impl VirtualFileSystem {
         for (path, file) in &self.files {
             update_fingerprint(&mut lanes, path.as_bytes(), PRIME);
             update_fingerprint(&mut lanes, file.source_id.as_bytes(), PRIME);
-            update_fingerprint(&mut lanes, &file.bytes, PRIME);
+            update_fingerprint(&mut lanes, file.bytes.as_ref(), PRIME);
         }
         ContentFingerprint(lanes)
     }
@@ -534,7 +541,10 @@ fn prepare_package(
         if !normalized.insert(key) {
             return Err(ContentError::DuplicatePathInPackage(file.path));
         }
-        prepared.push(file);
+        prepared.push(MountedPackageFile {
+            path: file.path,
+            bytes: Arc::from(file.bytes),
+        });
     }
     prepared.sort_by(|left, right| {
         normalize_content_path(&left.path)
@@ -1040,6 +1050,17 @@ mod tests {
         )
         .expect("mount mod");
         let before_reload = vfs.fingerprint();
+        let layered_bytes = vfs.layers[1]
+            .files
+            .iter()
+            .find(|file| file.path == "rules/world.toml")
+            .expect("override in mounted layer")
+            .bytes
+            .clone();
+        assert!(Arc::ptr_eq(
+            &layered_bytes,
+            &vfs.get("rules/world.toml").unwrap().bytes
+        ));
         assert_eq!(
             vfs.get("rules/world.toml").unwrap().source_id,
             "example.mod"
