@@ -25,12 +25,17 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Planet classes cover wet, dry, frozen, barren, hostile and giant worlds. Stellar class and orbit position influence the chance of a habitable world.
 - Worlds receive class-appropriate planetary features and a chance of environmental or geological modifiers.
 - Two habitable continental starting worlds are guaranteed so the initial empires can always be created.
-- A connected, bidirectional hyperlane network is represented by Moltke's \`MapGraph\`.
-- Hyperlane construction uses a dense minimum-spanning-tree pass and bounded nearest-neighbor storage instead of sorting every possible edge.
+- Systems are grouped into deterministic spatial constellations using farthest-point seeding and six Lloyd-style centroid refinement passes.
+- Each constellation is locally dense: every system links to its two nearest constellation neighbors, with an intra-constellation minimum spanning tree as a connectivity guarantee.
+- A sparse minimum spanning tree connects constellation centers through one nearest-system pair per inter-constellation link. These long links are tagged as `highway` and rendered more prominently as strategic routes.
+- A connected, bidirectional hyperlane network is represented by Moltke's `MapGraph`.
 
 ### Generator references
 
 - The density-function approach is informed by the public algorithm description in [MEI (Matter, Energy, Information)](https://github.com/palodequeso/mei), an MIT-licensed Rust project. Stellar Reach implements its own fixed-count, spacing-aware sampler and does not copy MEI source files or its cell-based streaming architecture.
+- The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
+- The constellation/highway model is inspired by the documented Stellaris 2.1 galaxy-generation change: [official Distant Stars patch notes](https://store.steampowered.com/news/posts/?appids=281990&enddate=1527160382) describe highly connected star constellations separated by thinner highways.
+- Sparse local and global network construction is informed by spatial proximity graph concepts, including the [relative-neighborhood and Gabriel graph comparison](https://link.springer.com/content/pdf/10.1007/s10816-021-09529-3.pdf).
 - The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
 - [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, was evaluated as a reference for Stellaris-style shape options and travel-lane presentation; no GalaxyBuilder source code is incorporated.
 

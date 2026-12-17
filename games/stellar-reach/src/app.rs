@@ -683,18 +683,24 @@ fn draw_galaxy_map(
             continue;
         };
         let endpoints = [to_screen(from_position), to_screen(to_position)];
+        let is_highway = edge.tags.contains("highway");
+        let (glow_width, glow_alpha, lane_width, lane_alpha) = if is_highway {
+            (2.6, 48, 0.9, 190)
+        } else {
+            (1.4, 20, 0.45, 92)
+        };
         painter.line_segment(
             endpoints,
             egui::Stroke::new(
-                (1.8 * (0.65 + camera.zoom * 0.08)).clamp(1.2, 3.0),
-                egui::Color32::from_rgba_unmultiplied(27, 154, 174, 28),
+                (glow_width * (0.65 + camera.zoom * 0.08)).clamp(0.8, 3.4),
+                egui::Color32::from_rgba_unmultiplied(27, 154, 174, glow_alpha),
             ),
         );
         painter.line_segment(
             endpoints,
             egui::Stroke::new(
-                (0.55 * (0.7 + camera.zoom * 0.10)).clamp(0.45, 1.25),
-                egui::Color32::from_rgba_unmultiplied(74, 190, 205, 118),
+                (lane_width * (0.7 + camera.zoom * 0.10)).clamp(0.35, 1.35),
+                egui::Color32::from_rgba_unmultiplied(74, 190, 205, lane_alpha),
             ),
         );
     }
