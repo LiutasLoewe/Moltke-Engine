@@ -867,7 +867,7 @@ fn assign_constellations(
     centers: &[Position3],
 ) -> Vec<Vec<usize>> {
     let mut constellations = vec![Vec::new(); centers.len()];
-    for system_index in 0..positions.len() {
+    for (system_index, position) in positions.iter().enumerate() {
         if let Some(anchor_cluster) = anchors.iter().position(|anchor| *anchor == system_index) {
             constellations[anchor_cluster].push(system_index);
             continue;
@@ -877,10 +877,7 @@ fn assign_constellations(
             .iter()
             .enumerate()
             .min_by_key(|(cluster_index, center)| {
-                (
-                    distance_squared(positions[system_index], **center),
-                    *cluster_index,
-                )
+                (distance_squared(*position, **center), *cluster_index)
             })
             .map(|(cluster_index, _)| cluster_index)
             .expect("at least one constellation center exists");
