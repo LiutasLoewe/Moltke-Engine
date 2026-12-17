@@ -273,6 +273,8 @@ pub struct MoltkeApp {
     next_sequence: u64,
     gpu_target_format: Option<eframe::wgpu::TextureFormat>,
     gpu_render_error: Arc<Mutex<Option<String>>>,
+    camera_zoom: f32,
+    camera_offset: [f32; 2],
 }
 
 impl MoltkeApp {
@@ -299,6 +301,8 @@ impl MoltkeApp {
             next_sequence: 0,
             gpu_target_format,
             gpu_render_error: Arc::new(Mutex::new(None)),
+            camera_zoom: 1.0,
+            camera_offset: [0.0, 0.0],
         };
         app.reset_simulation();
         app
@@ -566,13 +570,12 @@ impl MoltkeApp {
         Some(snapshot)
     }
 
-    fn gpu_map_mesh(
+    fn map_mesh(
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
         snapshot: &MapRenderSnapshot,
     ) -> Option<MapMesh> {
-        self.gpu_target_format?;
         let pixels_per_point = ui.ctx().pixels_per_point();
         let viewport = [
             (rect.width() * pixels_per_point)
@@ -583,6 +586,8 @@ impl MoltkeApp {
                 .clamp(1.0, u32::MAX as f32) as u32,
         ];
         let settings = RenderSettings {
+            camera_zoom: self.camera_zoom,
+            camera_offset: self.camera_offset,
             node_radius_px: 8.0,
             border_width_px: 2.0,
             ..RenderSettings::default()
@@ -615,19 +620,41 @@ impl MoltkeApp {
                 ui.selectable_value(&mut self.tool, EditorTool::AddProvince, "Provinz setzen");
                 ui.selectable_value(&mut self.tool, EditorTool::Connect, "Grenze verbinden");
             }
+            ui.separator();
+            ui.small("Ziehen: verschieben · Mausrad: zoomen");
+            if ui.button("Ansicht zurücksetzen").clicked() {
+                self.camera_zoom = 1.0;
+                self.camera_offset = [0.0, 0.0];
+            }
         });
         let available = ui.available_size_before_wrap();
         let map_size = Vec2::new(available.x.max(200.0), available.y.max(200.0));
-        let (rect, response) = ui.allocate_exact_size(map_size, Sense::click());
-        ui.painter()
-            .rect_filled(rect, 4.0, Color32::from_rgb(17, 24, 39));
+        let (rect, response) = ui.allocate_exact_size(map_size, Sense::click_and_drag());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 4.0, Color32::from_rgb(17, 24, 39));
+
+        if response.dragged_by(egui::PointerButton::Primary) {
+            let delta = response.drag_delta();
+            self.camera_offset[0] =
+                (self.camera_offset[0] + 2.0 * delta.x / rect.width()).clamp(-64.0, 64.0);
+            self.camera_offset[1] =
+                (self.camera_offset[1] - 2.0 * delta.y / rect.height()).clamp(-64.0, 64.0);
+        }
+        if response.hovered() {
+            let scroll_y = ui.input(|input| input.smooth_scroll_delta.y);
+            if scroll_y != 0.0
+                && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
+            {
+                self.zoom_map_at(scroll_y, pointer, rect);
+            }
+        }
 
         let Some(snapshot) = self.current_snapshot() else {
             self.error = Some("Kartendarstellung konnte nicht erstellt werden.".to_owned());
             return;
         };
-        let gpu_mesh = self.gpu_map_mesh(ui, rect, &snapshot);
-        let positions: BTreeMap<_, _> = if let Some(mesh) = &gpu_mesh {
+        let map_mesh = self.map_mesh(ui, rect, &snapshot);
+        let positions: BTreeMap<_, _> = if let Some(mesh) = &map_mesh {
             mesh.node_positions()
                 .iter()
                 .map(|(id, ndc)| {
@@ -648,9 +675,9 @@ impl MoltkeApp {
                 .collect()
         };
         let gpu_drawn = if let (Some(mesh), Some(target_format)) =
-            (gpu_mesh, self.gpu_target_format)
+            (map_mesh, self.gpu_target_format)
         {
-            ui.painter().add(egui::Shape::Callback(
+            painter.add(egui::Shape::Callback(
                 eframe::egui_wgpu::Callback::new_paint_callback(
                     rect,
                     WgpuMapCallback {
@@ -666,7 +693,7 @@ impl MoltkeApp {
             for edge in &snapshot.edges {
                 if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to))
                 {
-                    ui.painter().line_segment(
+                    painter.line_segment(
                         [*from, *to],
                         Stroke::new(2.0_f32, Color32::from_rgb(120, 139, 158)),
                     );
@@ -686,8 +713,8 @@ impl MoltkeApp {
                 node.style.fill_rgba[3],
             );
             if !gpu_drawn {
-                ui.painter().circle_filled(*position, 18.0, color);
-                ui.painter().circle_stroke(
+                painter.circle_filled(*position, 18.0, color);
+                painter.circle_stroke(
                     *position,
                     if selected { 20.0 } else { 18.0 },
                     Stroke::new(
@@ -700,7 +727,7 @@ impl MoltkeApp {
                     ),
                 );
             }
-            ui.painter().text(
+            painter.text(
                 *position + Vec2::new(0.0, 27.0),
                 egui::Align2::CENTER_TOP,
                 &node.key,
@@ -708,30 +735,53 @@ impl MoltkeApp {
                 Color32::WHITE,
             );
             let hit = Rect::from_center_size(*position, Vec2::splat(38.0));
-            let hover = ui.interact(
-                hit,
-                ui.make_persistent_id(("node", node.id.0)),
-                Sense::hover(),
-            );
-            hover.on_hover_ui(|ui| {
-                ui.label(&node.key);
-                ui.label(format!("ID: {}", node.id.0));
-                if let Some(province) = self.scenario.provinces.get(&ProvinceId(node.id.0)) {
-                    ui.label(format!("Startwert: {}", province.starting_value));
-                    if let Some(owner) = province
-                        .owner
-                        .and_then(|id| self.scenario.countries.get(&id))
-                    {
-                        ui.label(format!("Eigentümer: {}", owner.tag));
+            if response.hovered()
+                && ui
+                    .input(|input| input.pointer.hover_pos())
+                    .is_some_and(|pointer| hit.contains(pointer))
+            {
+                let hover = ui.interact(
+                    hit,
+                    ui.make_persistent_id(("node", node.id.0)),
+                    Sense::hover(),
+                );
+                hover.on_hover_ui(|ui| {
+                    ui.label(&node.key);
+                    ui.label(format!("ID: {}", node.id.0));
+                    if let Some(province) = self.scenario.provinces.get(&ProvinceId(node.id.0)) {
+                        ui.label(format!("Startwert: {}", province.starting_value));
+                        if let Some(owner) = province
+                            .owner
+                            .and_then(|id| self.scenario.countries.get(&id))
+                        {
+                            ui.label(format!("Eigentümer: {}", owner.tag));
+                        }
                     }
-                }
-            });
+                });
+            }
         }
         if response.clicked()
             && let Some(pointer) = response.interact_pointer_pos()
         {
             self.handle_map_click(pointer, rect, &positions);
         }
+    }
+
+    fn zoom_map_at(&mut self, scroll_y: f32, pointer: Pos2, rect: Rect) {
+        if !scroll_y.is_finite() || scroll_y == 0.0 || self.camera_zoom <= 0.0 {
+            return;
+        }
+        let next_zoom = (self.camera_zoom * (scroll_y * 0.002).exp()).clamp(0.25, 16.0);
+        let ratio = next_zoom / self.camera_zoom;
+        let pointer_ndc = [
+            2.0 * (pointer.x - rect.center().x) / rect.width(),
+            -2.0 * (pointer.y - rect.center().y) / rect.height(),
+        ];
+        self.camera_offset[0] =
+            (pointer_ndc[0] - (pointer_ndc[0] - self.camera_offset[0]) * ratio).clamp(-64.0, 64.0);
+        self.camera_offset[1] =
+            (pointer_ndc[1] - (pointer_ndc[1] - self.camera_offset[1]) * ratio).clamp(-64.0, 64.0);
+        self.camera_zoom = next_zoom;
     }
 
     fn handle_map_click(

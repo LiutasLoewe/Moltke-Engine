@@ -95,6 +95,10 @@ pub enum MapProjection {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderSettings {
     pub projection: MapProjection,
+    /// Scale applied after the map has been fitted to the viewport.
+    pub camera_zoom: f32,
+    /// Normalized device-coordinate offset applied after fitting and zoom.
+    pub camera_offset: [f32; 2],
     pub node_radius_px: f32,
     pub border_width_px: f32,
     pub edge_width_px: f32,
@@ -106,6 +110,8 @@ impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             projection: MapProjection::TopDown,
+            camera_zoom: 1.0,
+            camera_offset: [0.0, 0.0],
             node_radius_px: 5.0,
             border_width_px: 1.5,
             edge_width_px: 1.25,
@@ -118,6 +124,7 @@ impl Default for RenderSettings {
 impl RenderSettings {
     fn validate(self) -> Result<(), RendererError> {
         for (name, value) in [
+            ("camera zoom", self.camera_zoom),
             ("node radius", self.node_radius_px),
             ("border width", self.border_width_px),
             ("edge width", self.edge_width_px),
@@ -125,6 +132,15 @@ impl RenderSettings {
             if !value.is_finite() || value < 0.0 || value > 256.0 {
                 return Err(RendererError::InvalidSize(name));
             }
+        }
+        if self.camera_zoom < 0.05
+            || self.camera_zoom > 64.0
+            || self
+                .camera_offset
+                .iter()
+                .any(|value| !value.is_finite() || value.abs() > 64.0)
+        {
+            return Err(RendererError::InvalidSize("camera transform"));
         }
         Ok(())
     }
@@ -226,7 +242,11 @@ pub fn build_map_mesh(
     }
 
     let projected = projected_positions(snapshot, settings.projection)?;
-    let positions = fit_positions(projected, viewport);
+    let mut positions = fit_positions(projected, viewport);
+    for position in positions.values_mut() {
+        position[0] = position[0] * settings.camera_zoom + settings.camera_offset[0];
+        position[1] = position[1] * settings.camera_zoom + settings.camera_offset[1];
+    }
     let mut vertices = Vec::new();
     let mut nodes = Vec::new();
     let edge_capacity = snapshot
@@ -748,6 +768,35 @@ mod tests {
             mesh,
             build_map_mesh(&snapshot, [800, 600], RenderSettings::default()).expect("repeat mesh")
         );
+    }
+
+    #[test]
+    fn camera_zoom_and_offset_transform_fitted_nodes() {
+        let snapshot = MapRenderSnapshot {
+            mode: MapModeId::new("political").expect("valid mode ID"),
+            tick: Tick(0),
+            nodes: vec![node(1, 0, 0), node(2, 10, 0)],
+            edges: Vec::new(),
+        };
+        let fitted =
+            build_map_mesh(&snapshot, [800, 600], RenderSettings::default()).expect("fitted map");
+        let camera = build_map_mesh(
+            &snapshot,
+            [800, 600],
+            RenderSettings {
+                camera_zoom: 2.0,
+                camera_offset: [0.25, -0.5],
+                ..RenderSettings::default()
+            },
+        )
+        .expect("camera-transformed map");
+
+        for node_id in [NodeId(1), NodeId(2)] {
+            let before = fitted.node_positions()[&node_id];
+            let after = camera.node_positions()[&node_id];
+            assert!((after[0] - (before[0] * 2.0 + 0.25)).abs() < 0.0001);
+            assert!((after[1] - (before[1] * 2.0 - 0.5)).abs() < 0.0001);
+        }
     }
 
     #[test]

@@ -28,9 +28,9 @@
 
 **Implemented additions:** dependency-free SVG map preview export, campaign observer-frame recording, and `moltke-app`, a native egui map shell with live tick controls, map modes, province/country inspection, and JSON scenario editing (province creation, bidirectional map connections, owner/stability/start-value editing).
 
-**Implemented addition:** `moltke-renderer` builds stable top-down or isometric edge meshes and compact node instances from immutable map snapshots, then encodes them through a `wgpu` 27 render pipeline. The desktop app selects eframe's WGPU backend and composes this renderer through egui's custom paint callback. It reuses GPU buffers; the host retains device, surface, submission, and presentation ownership.
+**Implemented addition:** `moltke-renderer` builds stable top-down or isometric edge meshes and compact node instances from immutable map snapshots, then encodes them through a `wgpu` 27 render pipeline. The desktop app selects eframe's WGPU backend and composes this renderer through egui's custom paint callback. Its map viewport supports drag-to-pan and cursor-anchored wheel zoom. It reuses GPU buffers; the host retains device, surface, submission, and presentation ownership.
 
-**Still required:** province-border polygon and raster/heightmap rendering, large-map batching/culling and camera controls, live diplomacy/economy/research overlays, full data-driven widget layout, in-game console, observer/headless app, and a complete reference campaign with independently licensed content. The current GPU renderer draws positioned graph nodes and links only.
+**Still required:** province-border polygon and raster/heightmap rendering, large-map batching/culling, live diplomacy/economy/research overlays, full data-driven widget layout, in-game console, observer/headless app, and a complete reference campaign with independently licensed content. The current GPU renderer draws positioned graph nodes and links only.
 
 ## Milestone 5 — 1.0 hardening
 
