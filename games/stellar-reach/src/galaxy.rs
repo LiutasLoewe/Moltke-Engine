@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::galaxy_density::{GalaxyDensityProfile, radius_for_system_count, REFERENCE_GALAXY_RADIUS};
+use crate::galaxy_density::{
+    GalaxyDensityProfile, REFERENCE_GALAXY_RADIUS, radius_for_system_count,
+};
 
 use moltke_core::{
     DeterministicRng, EdgeId, GraphError, MapEdge, MapGraph, MapNode, NodeId, Position3,
@@ -827,7 +829,10 @@ fn build_constellations(positions: &[Position3]) -> (Vec<Vec<usize>>, Vec<Positi
         anchors.push(next_anchor);
     }
 
-    let mut centers = anchors.iter().map(|index| positions[*index]).collect::<Vec<_>>();
+    let mut centers = anchors
+        .iter()
+        .map(|index| positions[*index])
+        .collect::<Vec<_>>();
     for _ in 0..CONSTELLATION_RELAXATION_STEPS {
         let constellations = assign_constellations(positions, &anchors, &centers);
         for (cluster_index, members) in constellations.iter().enumerate() {
@@ -872,7 +877,10 @@ fn assign_constellations(
             .iter()
             .enumerate()
             .min_by_key(|(cluster_index, center)| {
-                (distance_squared(positions[system_index], **center), *cluster_index)
+                (
+                    distance_squared(positions[system_index], **center),
+                    *cluster_index,
+                )
             })
             .map(|(cluster_index, _)| cluster_index)
             .expect("at least one constellation center exists");

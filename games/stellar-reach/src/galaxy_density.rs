@@ -12,8 +12,7 @@ pub(crate) const REFERENCE_GALAXY_RADIUS: f64 = 1_000.0;
 const TAU: f64 = std::f64::consts::TAU;
 
 pub(crate) fn radius_for_system_count(system_count: usize) -> f64 {
-    REFERENCE_GALAXY_RADIUS
-        * (system_count as f64 / crate::DEFAULT_SYSTEM_COUNT as f64).sqrt()
+    REFERENCE_GALAXY_RADIUS * (system_count as f64 / crate::DEFAULT_SYSTEM_COUNT as f64).sqrt()
 }
 
 #[derive(Clone, Debug)]
