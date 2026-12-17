@@ -1,0 +1,16 @@
+[package]
+name = "moltke-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "wgpu map renderer for Moltke presentation snapshots"
+
+[dependencies]
+bytemuck.workspace = true
+moltke-core = { path = "../moltke-core" }
+moltke-presentation = { path = "../moltke-presentation" }
+wgpu.workspace = true
+
+[dev-dependencies]
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
