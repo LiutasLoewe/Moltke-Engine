@@ -104,7 +104,7 @@ once = true
 effects = [{ SetCountryStability = { country_id = 1, stability_bp = 6500 } }]
 ```
 
-`DecisionHistory` stores per-player use ticks and supports serde serialization. Hosts should save it alongside their campaign state; it is separate from the core event runtime because decisions are owned by the game layer.
+`DecisionHistory` stores per-player use ticks and supports serde serialization. `Campaign` includes it in campaign saves and exposes availability and execution methods. Hosts that manage saves outside `Campaign` should persist the history with their game state; it is separate from the core event runtime because decisions are owned by the game layer.
 
 ## Safety and determinism
 

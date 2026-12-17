@@ -4,7 +4,10 @@ use moltke_core::{
     ClockError, CommandOutcome, EdgeId, EntityId, MapGraph, NodeId, Path, QueuedCommand,
     Simulation, Tick,
 };
-use moltke_events::{EventCatalog, EventEngine, EventEngineError};
+use moltke_events::{
+    DecisionCatalog, DecisionEngine, DecisionEngineError, DecisionHistory, EventCatalog,
+    EventEngine, EventEngineError,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,6 +33,8 @@ pub struct GameplayState {
     pub diplomacy: DiplomacyState,
     #[serde(default)]
     pub territories: TerritoryOwnership,
+    #[serde(default)]
+    pub decision_history: DecisionHistory,
     pub economy: EconomyState,
     pub military: MilitaryState,
     pub logistics: LogisticsState,
@@ -214,6 +219,38 @@ impl Campaign {
 
     pub fn gameplay_mut(&mut self) -> &mut GameplayState {
         &mut self.gameplay
+    }
+
+    pub fn decision_is_available(
+        &mut self,
+        catalog: &DecisionCatalog,
+        decision_id: &str,
+        player_id: moltke_core::PlayerId,
+    ) -> Result<bool, DecisionEngineError> {
+        DecisionEngine.is_available(
+            &mut self.simulation,
+            catalog,
+            &self.gameplay.decision_history,
+            decision_id,
+            player_id,
+        )
+    }
+
+    pub fn execute_decision(
+        &mut self,
+        catalog: &DecisionCatalog,
+        decision_id: &str,
+        player_id: moltke_core::PlayerId,
+        first_sequence: u64,
+    ) -> Result<Vec<QueuedCommand>, DecisionEngineError> {
+        DecisionEngine.execute(
+            &mut self.simulation,
+            catalog,
+            &mut self.gameplay.decision_history,
+            decision_id,
+            player_id,
+            first_sequence,
+        )
     }
 
     /// Advances one integrated campaign tick in a fixed order:
@@ -1681,7 +1718,7 @@ impl std::error::Error for CampaignSaveError {}
 mod tests {
     use super::*;
     use moltke_core::{EventId, PlayerId, TriggerExpr};
-    use moltke_events::{EventDefinition, EventOption};
+    use moltke_events::{DecisionDefinition, EventDefinition, EventOption};
 
     #[test]
     fn failed_production_plan_does_not_commit_earlier_rules() {
@@ -2189,6 +2226,7 @@ mod tests {
             .as_object_mut()
             .expect("gameplay object");
         gameplay_payload.remove("territories");
+        gameplay_payload.remove("decision_history");
         let offers = payload["gameplay"]["diplomacy"]["peace_offers"]
             .as_object_mut()
             .expect("peace offers object");
@@ -2210,6 +2248,51 @@ mod tests {
                 .transfers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn campaign_saves_decision_history_and_queued_effects() {
+        let player = PlayerId(1);
+        let mut decisions = DecisionCatalog::default();
+        decisions
+            .insert(DecisionDefinition {
+                id: "found_outpost".to_owned(),
+                recipient: player,
+                localization_key: "decision.found_outpost".to_owned(),
+                trigger: TriggerExpr::Always,
+                once: true,
+                cooldown_ticks: None,
+                effects: vec![moltke_core::CommandAction::CreateEntity {
+                    entity_id: EntityId(50),
+                }],
+            })
+            .expect("valid decision");
+        let mut campaign = Campaign::new(Simulation::new(93), GameplayState::default());
+        assert!(
+            campaign
+                .decision_is_available(&decisions, "found_outpost", player)
+                .expect("decision availability")
+        );
+        let commands = campaign
+            .execute_decision(&decisions, "found_outpost", player, 7)
+            .expect("execute decision");
+        assert_eq!(commands.len(), 1);
+        assert!(
+            !campaign
+                .decision_is_available(&decisions, "found_outpost", player)
+                .expect("once-only decision is used")
+        );
+
+        let json = campaign.to_save_json().expect("save campaign");
+        let restored = Campaign::from_save_json(&json).expect("load campaign");
+        assert_eq!(
+            restored
+                .gameplay()
+                .decision_history
+                .last_used("found_outpost", player),
+            Some(Tick(0))
+        );
+        assert_eq!(restored.simulation().queued_commands(), commands);
     }
 
     #[test]
