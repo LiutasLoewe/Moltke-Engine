@@ -866,14 +866,13 @@ fn draw_galaxy_map(
             .nodes()
             .get(&hovered_id)
             .and_then(|node| node.position)
+        && system_hex_radius > 0.25
     {
-        if system_hex_radius > 0.25 {
-            painter.add(egui::Shape::convex_polygon(
-                hexagon_vertices(to_screen(position), system_hex_radius),
-                egui::Color32::TRANSPARENT,
-                egui::Stroke::new(1.25_f32, egui::Color32::from_rgb(125, 210, 230)),
-            ));
-        }
+        painter.add(egui::Shape::convex_polygon(
+            hexagon_vertices(to_screen(position), system_hex_radius),
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.25_f32, egui::Color32::from_rgb(125, 210, 230)),
+        ));
     }
 
     let double_clicked = response.double_clicked();
