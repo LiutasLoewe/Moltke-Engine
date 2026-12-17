@@ -13,4 +13,4 @@ moltke-presentation = { path = "../moltke-presentation" }
 wgpu.workspace = true
 
 [dev-dependencies]
-naga = { version = "27.0.3", default-features = false, features = ["wgsl-in"] }
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
