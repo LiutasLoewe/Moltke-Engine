@@ -985,6 +985,8 @@ pub struct TradeRoute {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LogisticsState {
     routes: BTreeMap<u64, TradeRoute>,
+    #[serde(default)]
+    edge_capacity_per_tick: BTreeMap<EdgeId, i64>,
 }
 
 impl LogisticsState {
@@ -1022,11 +1024,56 @@ impl LogisticsState {
         &self.routes
     }
 
+    /// Sets the shared amount of resource that can pass through an edge per
+    /// tick. Capacity is consumed by routes in stable route-ID order. Edges
+    /// without an explicit capacity remain unbounded; setting capacity to zero
+    /// closes that edge to trade until it is changed or cleared.
+    pub fn set_edge_capacity(
+        &mut self,
+        edge_id: EdgeId,
+        capacity_per_tick: i64,
+    ) -> Result<(), GameplayError> {
+        if capacity_per_tick < 0 {
+            return Err(GameplayError::InvalidEdgeCapacity {
+                edge_id,
+                capacity_per_tick,
+            });
+        }
+        self.edge_capacity_per_tick
+            .insert(edge_id, capacity_per_tick);
+        Ok(())
+    }
+
+    pub fn clear_edge_capacity(&mut self, edge_id: EdgeId) -> Option<i64> {
+        self.edge_capacity_per_tick.remove(&edge_id)
+    }
+
+    pub fn edge_capacities(&self) -> &BTreeMap<EdgeId, i64> {
+        &self.edge_capacity_per_tick
+    }
+
     pub fn advance_routes(&mut self, economy: &mut EconomyState) -> Vec<TradeResult> {
         let mut results = Vec::with_capacity(self.routes.len());
+        let mut remaining_capacity = self.edge_capacity_per_tick.clone();
         for route in self.routes.values() {
             let available = economy.stock(route.from_owner, &route.resource);
-            let delivered = route.amount.min(available);
+            let mut edge_use_counts = BTreeMap::<EdgeId, u32>::new();
+            for edge_id in &route.path.edges {
+                *edge_use_counts.entry(*edge_id).or_default() += 1;
+            }
+            let route_capacity = edge_use_counts
+                .iter()
+                .map(|(edge_id, count)| {
+                    remaining_capacity
+                        .get(edge_id)
+                        .copied()
+                        .unwrap_or(i64::MAX)
+                        .max(0)
+                        / i64::from(*count)
+                })
+                .min()
+                .unwrap_or(i64::MAX);
+            let delivered = route.amount.min(available).min(route_capacity);
             if delivered > 0 {
                 economy.inventory.insert(
                     (route.from_owner, route.resource.clone()),
@@ -1036,6 +1083,11 @@ impl LogisticsState {
                 let destination_stock = economy.inventory.get(&destination).copied().unwrap_or(0);
                 if let Some(updated) = destination_stock.checked_add(delivered) {
                     economy.inventory.insert(destination, updated);
+                    for (edge_id, count) in &edge_use_counts {
+                        if let Some(capacity) = remaining_capacity.get_mut(edge_id) {
+                            *capacity -= delivered * i64::from(*count);
+                        }
+                    }
                     results.push(TradeResult {
                         route_id: route.id,
                         delivered,
@@ -1065,6 +1117,14 @@ impl LogisticsState {
             let mut copy = LogisticsState::default();
             copy.add_route(route.clone(), graph)
                 .map_err(|_| GameplayError::InvalidTradeRoute(route.id))?;
+        }
+        for (edge_id, capacity) in &self.edge_capacity_per_tick {
+            if *capacity < 0 || !graph.edges().contains_key(edge_id) {
+                return Err(GameplayError::InvalidEdgeCapacity {
+                    edge_id: *edge_id,
+                    capacity_per_tick: *capacity,
+                });
+            }
         }
         Ok(())
     }
@@ -1433,6 +1493,10 @@ pub enum GameplayError {
     InvalidUnitPath(UnitStackId),
     InvalidTradeRoute(u64),
     DuplicateTradeRoute(u64),
+    InvalidEdgeCapacity {
+        edge_id: EdgeId,
+        capacity_per_tick: i64,
+    },
     InvalidBattle(u64),
     DuplicateBattle(u64),
     InvalidTechnology(String),
@@ -1655,6 +1719,119 @@ mod tests {
         assert_eq!(results[0].delivered, 3);
         assert_eq!(economy.stock(source, &grain), 0);
         assert_eq!(economy.stock(destination, &grain), 3);
+    }
+
+    #[test]
+    fn trade_routes_share_dynamic_edge_capacity_in_stable_order() {
+        use moltke_core::{EdgeId, MapEdge, MapNode, NodeId};
+
+        let mut graph = MapGraph::default();
+        let from = NodeId(1);
+        let to = NodeId(2);
+        graph
+            .add_node(MapNode {
+                id: from,
+                key: "source".to_owned(),
+                position: None,
+                tags: BTreeSet::new(),
+            })
+            .expect("source node");
+        graph
+            .add_node(MapNode {
+                id: to,
+                key: "destination".to_owned(),
+                position: None,
+                tags: BTreeSet::new(),
+            })
+            .expect("destination node");
+        let edge_id = EdgeId(1);
+        graph
+            .add_edge(MapEdge {
+                id: edge_id,
+                from,
+                to,
+                base_cost: 1,
+                tags: BTreeSet::new(),
+            })
+            .expect("route edge");
+
+        let grain = ResourceId::new("grain").expect("valid resource");
+        let source = EntityId(10);
+        let first_destination = EntityId(11);
+        let second_destination = EntityId(12);
+        let mut economy = EconomyState::default();
+        economy
+            .set_stock(source, grain.clone(), 10)
+            .expect("source stock");
+        let path = Path {
+            nodes: vec![from, to],
+            edges: vec![edge_id],
+            total_cost: 1,
+        };
+        let mut logistics = LogisticsState::default();
+        for (id, destination) in [(1, first_destination), (2, second_destination)] {
+            logistics
+                .add_route(
+                    TradeRoute {
+                        id,
+                        from_owner: source,
+                        to_owner: destination,
+                        resource: grain.clone(),
+                        amount: 5,
+                        path: path.clone(),
+                    },
+                    &graph,
+                )
+                .expect("valid trade route");
+        }
+        logistics
+            .set_edge_capacity(edge_id, 2)
+            .expect("valid capacity");
+
+        let first_tick = logistics.advance_routes(&mut economy);
+        assert_eq!(
+            first_tick
+                .iter()
+                .map(|result| result.delivered)
+                .collect::<Vec<_>>(),
+            [2, 0]
+        );
+        assert_eq!(economy.stock(first_destination, &grain), 2);
+        assert_eq!(economy.stock(second_destination, &grain), 0);
+        assert_eq!(economy.stock(source, &grain), 8);
+
+        logistics
+            .set_edge_capacity(edge_id, 5)
+            .expect("capacity can change between ticks");
+        let second_tick = logistics.advance_routes(&mut economy);
+        assert_eq!(
+            second_tick
+                .iter()
+                .map(|result| result.delivered)
+                .collect::<Vec<_>>(),
+            [5, 0]
+        );
+        assert_eq!(economy.stock(first_destination, &grain), 7);
+        assert_eq!(economy.stock(source, &grain), 3);
+        logistics.validate(&graph).expect("valid capacity edge");
+    }
+
+    #[test]
+    fn logistics_rejects_negative_or_unknown_edge_capacity() {
+        use moltke_core::EdgeId;
+
+        let mut logistics = LogisticsState::default();
+        assert!(matches!(
+            logistics.set_edge_capacity(EdgeId(1), -1),
+            Err(GameplayError::InvalidEdgeCapacity { .. })
+        ));
+        logistics
+            .set_edge_capacity(EdgeId(1), 0)
+            .expect("zero closes an edge");
+        assert!(matches!(
+            logistics.validate(&MapGraph::default()),
+            Err(GameplayError::InvalidEdgeCapacity { .. })
+        ));
     }
 
     #[test]
