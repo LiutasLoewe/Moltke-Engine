@@ -63,6 +63,16 @@ impl GalaxyShape {
             Self::Spoked => "Spoked",
         }
     }
+
+    /// Minimum named galaxy size for this layout, following Stellaris-style shape availability.
+    pub const fn minimum_system_count(self) -> usize {
+        match self {
+            Self::Spiral6 => 800,
+            Self::Spiral3 => 400,
+            Self::Spiral4 | Self::Starburst | Self::Cartwheel | Self::Spoked => 600,
+            Self::Elliptical | Self::Ring | Self::Spiral2 | Self::BarredSpiral => 200,
+        }
+    }
 }
 
 /// Named galaxy sizes inspired by the established grand-strategy size ladder.
@@ -208,6 +218,22 @@ impl StarClass {
             Self::WhiteDwarf => 6,
             Self::RedGiant => 3,
             Self::NeutronStar | Self::Pulsar | Self::BlackHole => 0,
+        }
+    }
+
+    /// Approximate circumstellar habitable-zone bounds in the generator's orbit units.
+    fn habitable_zone_bounds(self) -> Option<(u16, u16)> {
+        match self {
+            Self::MType => Some((100, 190)),
+            Self::KType => Some((125, 245)),
+            Self::GType => Some((165, 315)),
+            Self::FType => Some((225, 390)),
+            Self::AType => Some((290, 500)),
+            Self::BType => Some((390, 650)),
+            Self::OType => Some((520, 850)),
+            Self::RedGiant => Some((350, 760)),
+            Self::WhiteDwarf => Some((55, 105)),
+            Self::NeutronStar | Self::Pulsar | Self::BlackHole => None,
         }
     }
 }
@@ -388,6 +414,8 @@ pub struct StarSystem {
     pub star_class: StarClass,
     pub stellar_components: u8,
     pub asteroid_belts: u8,
+    /// Semimajor-axis-like orbit positions for each generated asteroid belt.
+    pub asteroid_belt_orbits: Vec<u16>,
     pub planets: Vec<Planet>,
 }
 
@@ -452,24 +480,38 @@ impl Galaxy {
                 2..=11 => 2,
                 _ => 1,
             };
-            let asteroid_belts = if random_range(&mut rng, 100) < 28 {
-                (random_range(&mut rng, 2) + 1) as u8
+            let requested_asteroid_belts = if random_range(&mut rng, 100) < 28 {
+                (random_range(&mut rng, 2) + 1) as usize
             } else {
                 0
             };
 
+            let stellar_stability_factor = match stellar_components {
+                1 => 100,
+                2 => 70,
+                _ => 45,
+            };
             let planet_count = (random_range(&mut rng, 7) + 2) as usize;
             let mut planets = Vec::with_capacity(planet_count);
+            let mut previous_orbit_distance = 45_i64;
             for (planet_index, roman) in PLANET_ROMAN_NUMERALS.iter().take(planet_count).enumerate()
             {
                 let planet_type = generate_planet_type(&mut rng, planet_index);
-                let in_habitable_orbit = (1..=4).contains(&planet_index);
+                let orbital_spacing =
+                    35_i64 + planet_index as i64 * 12 + random_signed(&mut rng, 6);
+                let orbital_distance = previous_orbit_distance + orbital_spacing;
+                previous_orbit_distance = orbital_distance;
+                let in_habitable_orbit = star_class
+                    .habitable_zone_bounds()
+                    .is_some_and(|(minimum, maximum)| {
+                        (minimum..=maximum).contains(&(orbital_distance as u16))
+                    });
+                let habitable_chance =
+                    star_class.habitable_zone_chance() * stellar_stability_factor / 100;
                 let habitable = planet_type.is_habitable_candidate()
                     && in_habitable_orbit
-                    && random_range(&mut rng, 100) < star_class.habitable_zone_chance();
+                    && random_range(&mut rng, 100) < habitable_chance;
 
-                let orbital_jitter = random_signed(&mut rng, 6);
-                let orbital_distance = 100_i64 + (planet_index as i64 * 52) + orbital_jitter;
                 let orbital_angle_degrees = random_range(&mut rng, 36_000) as u16 / 100;
                 let planet_name = format!("{name}-{roman}");
                 let moon_count = generate_moon_count(&mut rng, planet_type);
@@ -524,12 +566,17 @@ impl Galaxy {
                     .ok_or(GalaxyError::IdentifierOverflow)?;
             }
 
+            let asteroid_belt_orbits =
+                generate_asteroid_belt_orbits(&mut rng, &planets, requested_asteroid_belts);
+            let asteroid_belts = asteroid_belt_orbits.len() as u8;
+
             systems.push(StarSystem {
                 id: NodeId(system_number),
                 name,
                 star_class,
                 stellar_components,
                 asteroid_belts,
+                asteroid_belt_orbits,
                 planets,
             });
         }
@@ -755,6 +802,30 @@ fn generate_planet_type(rng: &mut DeterministicRng, orbital_index: usize) -> Pla
         79..=89 => PlanetType::Barren,
         _ => PlanetType::Desert,
     }
+}
+
+fn generate_asteroid_belt_orbits(
+    rng: &mut DeterministicRng,
+    planets: &[Planet],
+    requested_belts: usize,
+) -> Vec<u16> {
+    let mut available_gaps = planets
+        .windows(2)
+        .map(|pair| {
+            let inner = u32::from(pair[0].orbital_distance);
+            let outer = u32::from(pair[1].orbital_distance);
+            ((inner + outer) / 2) as u16
+        })
+        .collect::<Vec<_>>();
+
+    let belt_count = requested_belts.min(available_gaps.len());
+    let mut belts = Vec::with_capacity(belt_count);
+    for _ in 0..belt_count {
+        let gap_index = random_range(rng, available_gaps.len() as u64) as usize;
+        belts.push(available_gaps.swap_remove(gap_index));
+    }
+    belts.sort_unstable();
+    belts
 }
 
 fn generate_moon_count(rng: &mut DeterministicRng, planet_type: PlanetType) -> usize {
@@ -1151,6 +1222,20 @@ mod tests {
     }
 
     #[test]
+    fn galaxy_shapes_require_their_documented_minimum_sizes() {
+        assert_eq!(GalaxyShape::Elliptical.minimum_system_count(), 200);
+        assert_eq!(GalaxyShape::Ring.minimum_system_count(), 200);
+        assert_eq!(GalaxyShape::Spiral2.minimum_system_count(), 200);
+        assert_eq!(GalaxyShape::BarredSpiral.minimum_system_count(), 200);
+        assert_eq!(GalaxyShape::Spiral3.minimum_system_count(), 400);
+        assert_eq!(GalaxyShape::Spiral4.minimum_system_count(), 600);
+        assert_eq!(GalaxyShape::Starburst.minimum_system_count(), 600);
+        assert_eq!(GalaxyShape::Cartwheel.minimum_system_count(), 600);
+        assert_eq!(GalaxyShape::Spoked.minimum_system_count(), 600);
+        assert_eq!(GalaxyShape::Spiral6.minimum_system_count(), 800);
+    }
+
+    #[test]
     fn named_galaxy_sizes_match_the_documented_system_ladder() {
         assert_eq!(GalaxySize::Tiny.system_count(), Some(200));
         assert_eq!(GalaxySize::Small.system_count(), Some(400));
@@ -1353,6 +1438,16 @@ mod tests {
                 assert!(planet.orbital_distance > previous_orbit);
                 previous_orbit = planet.orbital_distance;
                 assert!(!planet.features.is_empty());
+            }
+            assert_eq!(system.asteroid_belts as usize, system.asteroid_belt_orbits.len());
+            assert!(system.asteroid_belt_orbits.windows(2).all(|pair| pair[0] < pair[1]));
+            for belt_orbit in &system.asteroid_belt_orbits {
+                assert!(system.planets.windows(2).any(|pair| {
+                    pair[0].orbital_distance < *belt_orbit
+                        && *belt_orbit < pair[1].orbital_distance
+                }));
+            }
+            for planet in &system.planets {
 
                 let mut previous_moon_orbit = 0;
                 for moon in &planet.moons {

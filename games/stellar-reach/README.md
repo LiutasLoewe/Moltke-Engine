@@ -21,9 +21,10 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - A circular central exclusion zone with a 110-unit radius is kept clear for every galaxy shape; no star systems can spawn inside it.
 - Density-profile parameters (arm phase, pitch, width, axis ratio, bar angle and ring dimensions) vary deterministically by seed.
 - Star classes include main-sequence spectral families and rarer stellar remnants or exotic objects.
-- Systems can contain single, binary or trinary stellar components and asteroid belts.
-- Each system contains two to eight planets, with distinct increasing orbital radii, orbital angles and generated moons.
-- Planet classes cover wet, dry, frozen, barren, hostile and giant worlds. Stellar class and orbit position influence the chance of a habitable world.
+- Systems can contain single, binary or trinary stellar components; binary and trinary stars are drawn around their shared barycentre in the system view.
+- Asteroid belts are assigned to actual gaps between planetary orbits and rendered as segmented belts.
+- Each system contains two to eight planets with progressively widening orbital spacing, orbital angles and moons. The system view uses each moon's generated orbital distance and angle.
+- Habitable-zone bounds vary by stellar class and influence the chance of habitable planets; multiple-star systems use a lower stability factor.
 - Worlds receive class-appropriate planetary features and a chance of environmental or geological modifiers.
 - Two habitable continental starting worlds are guaranteed so the initial empires can always be created.
 - Systems are grouped into deterministic spatial constellations using farthest-point seeding and six Lloyd-style centroid refinement passes.
@@ -39,6 +40,8 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Sparse local and global network construction is informed by spatial proximity graph concepts, including the [relative-neighborhood and Gabriel graph comparison](https://link.springer.com/content/pdf/10.1007/s10816-021-09529-3.pdf).
 - The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
 - [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, was evaluated as a reference for Stellaris-style shape options and travel-lane presentation; no GalaxyBuilder source code is incorporated.
+- The named galaxy-size ladder and minimum galaxy sizes for available shapes are informed by the [Stellaris Wiki galaxy settings reference](https://agentmystia.github.io/StellarisWiki/Console_Galaxy_settings.html). Stellar Reach uses its own "Very Large" label and retains a custom 1,500-system option.
+- System-view navigation is informed by the [Stellaris Wiki main interface reference](https://agentmystia.github.io/StellarisWiki/Main_interface.html), which documents system exits linked to neighboring hyperlanes.
 
 ### Galaxy map and navigation
 
@@ -48,7 +51,8 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
 - Mouse-wheel zoom is centered on the pointer, and the map supports left- or middle-button panning.
 - A single click selects a star system; a double-click or Enter opens its dedicated system view.
-- System view displays the central star, planetary orbit tracks, planets, moons, and planetary details.
+- System view displays single/binary/trinary stars, planetary orbit tracks, planets, asteroid belts, moons and planetary details.
+- Hyperlane exits are shown in system view; selecting an exit follows that connection into the neighboring system.
 - Search can locate a system or planet and focus the galaxy camera on its system.
 
 ### Controls
