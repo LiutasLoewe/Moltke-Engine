@@ -1292,8 +1292,14 @@ mod tests {
 
     #[test]
     fn galaxy_world_radius_scales_with_square_root_of_system_count() {
-        let base = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT).expect("base galaxy");
-        let four_times = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT * 4).expect("larger galaxy");
+        let base = Galaxy::generate_with_shape(10, DEFAULT_SYSTEM_COUNT, GalaxyShape::Spiral2)
+            .expect("base galaxy");
+        let four_times = Galaxy::generate_with_shape(
+            10,
+            DEFAULT_SYSTEM_COUNT * 4,
+            GalaxyShape::Spiral2,
+        )
+        .expect("larger galaxy");
 
         assert_eq!(base.radius(), 1_000);
         assert!(
@@ -1353,7 +1359,8 @@ mod tests {
 
     #[test]
     fn clustered_hyperlanes_have_sparse_highways_between_constellations() {
-        let galaxy = Galaxy::generate(31415, 400).expect("clustered galaxy");
+        let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
+            .expect("clustered galaxy");
         let highway_edges = galaxy
             .graph()
             .edges()
