@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::galaxy_density::GalaxyDensityProfile;
+use crate::galaxy_density::{GalaxyDensityProfile, radius_for_system_count, REFERENCE_GALAXY_RADIUS};
 
 use moltke_core::{
     DeterministicRng, EdgeId, GraphError, MapEdge, MapGraph, MapNode, NodeId, Position3,
@@ -12,8 +12,6 @@ pub const MAX_SYSTEM_COUNT: usize = 1_500;
 pub const MIN_SYSTEM_SPACING: i64 = 24;
 pub const GALACTIC_CORE_EXCLUSION_RADIUS: i64 = 110;
 
-#[cfg(test)]
-const GALAXY_RADIUS: f64 = 1_000.0;
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
 const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
 const MOON_SUFFIXES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -328,6 +326,8 @@ pub struct StarSystem {
 pub struct Galaxy {
     seed: u64,
     shape: GalaxyShape,
+    radius: i64,
+    core_exclusion_radius: i64,
     systems: Vec<StarSystem>,
     graph: MapGraph,
 }
@@ -347,8 +347,17 @@ impl Galaxy {
         }
 
         let mut rng = DeterministicRng::seeded(seed);
-        let density_profile = GalaxyDensityProfile::new(&mut rng, shape);
-        let positions = generate_positions(&mut rng, &density_profile, system_count)?;
+        let radius = radius_for_system_count(system_count);
+        let core_scale = radius / REFERENCE_GALAXY_RADIUS;
+        let core_exclusion_radius =
+            (GALACTIC_CORE_EXCLUSION_RADIUS as f64 * core_scale).round() as i64;
+        let density_profile = GalaxyDensityProfile::new(&mut rng, shape, radius);
+        let positions = generate_positions(
+            &mut rng,
+            &density_profile,
+            system_count,
+            core_exclusion_radius,
+        )?;
         let mut graph = MapGraph::default();
         let mut systems = Vec::with_capacity(system_count);
         let mut next_planet_id = 1_u32;
@@ -472,6 +481,8 @@ impl Galaxy {
         Ok(Self {
             seed,
             shape,
+            radius: radius.round() as i64,
+            core_exclusion_radius,
             systems,
             graph,
         })
@@ -483,6 +494,14 @@ impl Galaxy {
 
     pub fn shape(&self) -> GalaxyShape {
         self.shape
+    }
+
+    pub fn radius(&self) -> i64 {
+        self.radius
+    }
+
+    pub fn core_exclusion_radius(&self) -> i64 {
+        self.core_exclusion_radius
     }
 
     pub fn systems(&self) -> &[StarSystem] {
@@ -527,6 +546,7 @@ fn generate_positions(
     rng: &mut DeterministicRng,
     profile: &GalaxyDensityProfile,
     count: usize,
+    core_exclusion_radius: i64,
 ) -> Result<Vec<Position3>, GalaxyError> {
     let mut positions = Vec::with_capacity(count);
     let mut buckets: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
@@ -545,7 +565,7 @@ fn generate_positions(
                 y: y.round() as i64,
                 z: random_signed(rng, 18),
             };
-            if position_is_outside_core(candidate)
+            if position_is_outside_core(candidate, core_exclusion_radius)
                 && position_is_clear(candidate, &buckets, &positions)
             {
                 accepted = Some(candidate);
@@ -565,8 +585,8 @@ fn generate_positions(
     Ok(positions)
 }
 
-fn position_is_outside_core(position: Position3) -> bool {
-    let radius_squared = i128::from(GALACTIC_CORE_EXCLUSION_RADIUS).pow(2);
+fn position_is_outside_core(position: Position3, core_exclusion_radius: i64) -> bool {
+    let radius_squared = i128::from(core_exclusion_radius).pow(2);
     let distance_squared = i128::from(position.x).pow(2) + i128::from(position.y).pow(2);
     distance_squared >= radius_squared
 }
@@ -928,6 +948,23 @@ mod tests {
     }
 
     #[test]
+    fn galaxy_world_radius_scales_with_square_root_of_system_count() {
+        let base = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT).expect("base galaxy");
+        let four_times = Galaxy::generate(10, DEFAULT_SYSTEM_COUNT * 4).expect("larger galaxy");
+
+        assert_eq!(base.radius(), 1_000);
+        assert!(
+            (1_990..=2_010).contains(&four_times.radius()),
+            "four times as many systems should double the radius, got {}",
+            four_times.radius()
+        );
+        assert_eq!(
+            four_times.core_exclusion_radius(),
+            base.core_exclusion_radius() * 2
+        );
+    }
+
+    #[test]
     fn same_seed_and_shape_generate_identical_galaxies() {
         let left = Galaxy::generate_with_shape(12345, DEFAULT_SYSTEM_COUNT, GalaxyShape::Spiral4)
             .expect("valid galaxy");
@@ -962,7 +999,7 @@ mod tests {
                         "{shape:?} has overlapping hexagonal selection areas at indexes {left_index} and {right_index}"
                     );
                     assert!(
-                        position_is_outside_core(*left_position),
+                        position_is_outside_core(*left_position, galaxy.core_exclusion_radius()),
                         "{shape:?} placed a system inside the central exclusion zone"
                     );
                 }
@@ -986,7 +1023,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{shape:?} generation failed: {error}"));
             for position in positions(&galaxy) {
                 assert!(
-                    position_is_outside_core(position),
+                    position_is_outside_core(position, galaxy.core_exclusion_radius()),
                     "{shape:?} spawned inside the core"
                 );
             }
@@ -1036,7 +1073,7 @@ mod tests {
             .iter()
             .filter(|position| {
                 distance_squared(**position, Position3 { x: 0, y: 0, z: 0 })
-                    < (GALAXY_RADIUS as u64 / 3).pow(2)
+                    < (galaxy.radius() as u64 / 3).pow(2)
             })
             .count();
 

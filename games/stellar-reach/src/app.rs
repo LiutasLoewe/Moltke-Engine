@@ -629,7 +629,7 @@ fn draw_galaxy_map(
     }
 
     // The central exclusion zone remains visibly empty, as in a galactic bulge/core map.
-    let core_radius = crate::GALACTIC_CORE_EXCLUSION_RADIUS as f32 * scale;
+    let core_radius = galaxy.core_exclusion_radius() as f32 * scale;
     if core_radius > 2.0 {
         painter.circle_filled(
             center,
