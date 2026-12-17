@@ -36,7 +36,9 @@
 
 **Implemented:** tag-driven GitHub Actions release workflow that validates tests/format/Clippy, builds native Windows x86-64, Linux x86-64, and macOS ARM64 app binaries, and publishes portable archives with documentation and example mods.
 
-**Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, save/replay migration coverage, signed/notarized binaries and OS-native installer formats, dependency/license inventory, and public modder/developer documentation.
+**Implemented:** save compatibility tests for formats 3–5, upgrade-on-write coverage, and replay JSON round-trip/checkpoint plus unsupported-version checks.
+
+**Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, signed/notarized binaries and OS-native installer formats, dependency/license inventory, and public modder/developer documentation.
 
 Online multiplayer follows 1.0. Replays and state hashes are available as foundations; cross-machine lockstep support is not claimed.
 

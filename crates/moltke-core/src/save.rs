@@ -73,3 +73,100 @@ impl std::fmt::Display for SaveError {
 }
 
 impl std::error::Error for SaveError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CommandAction, CountryId, CountryTag, PlayerId, ProvinceId, QueuedCommand, Tick};
+    use serde_json::Value;
+
+    #[test]
+    fn older_save_versions_load_defaults_and_upgrade_on_write() {
+        let mut simulation = Simulation::new(17);
+        simulation
+            .schedule_commands(vec![
+                QueuedCommand::new(
+                    Tick(1),
+                    PlayerId(1),
+                    0,
+                    CommandAction::AddCountry {
+                        country_id: CountryId(1),
+                        tag: CountryTag::new("AA").expect("valid country tag"),
+                    },
+                ),
+                QueuedCommand::new(
+                    Tick(1),
+                    PlayerId(1),
+                    1,
+                    CommandAction::AddProvince {
+                        province_id: ProvinceId(11),
+                        owner: Some(CountryId(1)),
+                    },
+                ),
+                QueuedCommand::new(
+                    Tick(1),
+                    PlayerId(1),
+                    2,
+                    CommandAction::SetCountryStability {
+                        country_id: CountryId(1),
+                        stability_bp: 650,
+                    },
+                ),
+            ])
+            .expect("schedule old-schema state");
+        assert!(
+            simulation
+                .step()
+                .expect("advance old-schema state")
+                .iter()
+                .all(|outcome| outcome.result.is_ok())
+        );
+        let current_save = simulation.to_save_json().expect("serialize current save");
+
+        for version in [SAVE_FORMAT_V3, SAVE_FORMAT_V4, SAVE_FORMAT_V5] {
+            let mut document: Value =
+                serde_json::from_str(&current_save).expect("valid current save JSON");
+            document["format_version"] = Value::from(version);
+            let state = document["simulation"]["state"]
+                .as_object_mut()
+                .expect("serialized world state");
+
+            if version <= SAVE_FORMAT_V4 {
+                state.remove("calendar");
+            }
+            if version <= SAVE_FORMAT_V3 {
+                state.remove("event_runtime");
+            }
+            if version <= SAVE_FORMAT_V5 {
+                state.remove("entity_store");
+            }
+
+            let older_save = serde_json::to_string(&document).expect("serialize old save fixture");
+            let loaded = Simulation::from_save_json(&older_save)
+                .unwrap_or_else(|error| panic!("load save version {version}: {error}"));
+            assert_eq!(loaded, simulation, "save version {version} migration");
+
+            let upgraded: Value =
+                serde_json::from_str(&loaded.to_save_json().expect("serialize upgraded save"))
+                    .expect("valid upgraded save JSON");
+            assert_eq!(upgraded["format_version"], Value::from(SAVE_FORMAT_VERSION));
+        }
+    }
+
+    #[test]
+    fn unsupported_save_versions_are_rejected() {
+        let mut document: Value = serde_json::from_str(
+            &Simulation::new(17)
+                .to_save_json()
+                .expect("serialize current save"),
+        )
+        .expect("valid current save JSON");
+        document["format_version"] = Value::from(SAVE_FORMAT_V5 + 2);
+        let source = serde_json::to_string(&document).expect("serialize unsupported save");
+
+        assert!(matches!(
+            Simulation::from_save_json(&source),
+            Err(SaveError::UnsupportedFormat(7))
+        ));
+    }
+}

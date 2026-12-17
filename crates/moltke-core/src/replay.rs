@@ -331,6 +331,8 @@ mod tests {
             .record_checkpoint(&simulation)
             .expect("record checkpoint");
 
+        let replay_json = replay.to_json().expect("serialize replay");
+        let replay = Replay::from_json(&replay_json).expect("load replay");
         let report = replay
             .verify_until(Tick(1))
             .expect("same seed scenario replays exactly");
@@ -338,5 +340,23 @@ mod tests {
             report.final_hash,
             simulation.canonical_state_hash().expect("state hash")
         );
+    }
+
+    #[test]
+    fn replay_rejects_unknown_format_versions() {
+        let mut replay: serde_json::Value = serde_json::from_str(
+            &Replay::new(&Simulation::new(17))
+                .expect("valid replay")
+                .to_json()
+                .expect("serialize replay"),
+        )
+        .expect("valid replay JSON");
+        replay["format_version"] = serde_json::Value::from(REPLAY_FORMAT_VERSION + 1);
+        let source = serde_json::to_string(&replay).expect("serialize unsupported replay");
+
+        assert!(matches!(
+            Replay::from_json(&source),
+            Err(ReplayError::UnsupportedFormat(2))
+        ));
     }
 }
