@@ -2,8 +2,8 @@ use eframe::egui;
 use moltke_core::NodeId;
 
 use crate::{
-    EmpireState, Galaxy, GalaxyShape, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT, PlanetType,
-    StarSystem,
+    EmpireState, Galaxy, GalaxyShape, GalaxySize, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT,
+    PlanetType, StarSystem,
 };
 
 const SEARCH_FIELD_ID: &str = "stellar-reach-system-search";
@@ -45,6 +45,7 @@ pub struct StellarReachApp {
     session: GameSession,
     seed_input: String,
     system_count: usize,
+    galaxy_size: GalaxySize,
     galaxy_shape: GalaxyShape,
     camera: GalaxyMapCamera,
     selected_system: Option<NodeId>,
@@ -59,6 +60,7 @@ impl StellarReachApp {
             session: GameSession::new(42),
             seed_input: "42".to_owned(),
             system_count: crate::DEFAULT_SYSTEM_COUNT,
+            galaxy_size: GalaxySize::from_system_count(crate::DEFAULT_SYSTEM_COUNT),
             galaxy_shape: GalaxyShape::default(),
             camera: GalaxyMapCamera::new(),
             selected_system: None,
@@ -296,22 +298,69 @@ impl eframe::App for StellarReachApp {
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for shape in GalaxyShape::ALL {
-                                    ui.selectable_value(
-                                        &mut self.galaxy_shape,
-                                        shape,
-                                        shape.label(),
-                                    );
+                                    let available = self.system_count < 200
+                                        || self.system_count >= shape.minimum_system_count();
+                                    ui.add_enabled_ui(available, |ui| {
+                                        ui.selectable_value(
+                                            &mut self.galaxy_shape,
+                                            shape,
+                                            shape.label(),
+                                        );
+                                    });
                                 }
                             });
 
-                        ui.add(
-                            egui::Slider::new(
-                                &mut self.system_count,
-                                MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                        egui::ComboBox::from_label("Galaxy size")
+                            .selected_text(format!(
+                                "{} · {} systems",
+                                self.galaxy_size.label(),
+                                self.system_count
+                            ))
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for size in GalaxySize::ALL {
+                                    let label = match size.system_count() {
+                                        Some(count) => {
+                                            format!("{} · {count} systems", size.label())
+                                        }
+                                        None => format!(
+                                            "Custom · {MIN_SYSTEM_COUNT}–{MAX_SYSTEM_COUNT} systems"
+                                        ),
+                                    };
+                                    if ui
+                                        .selectable_value(&mut self.galaxy_size, size, label)
+                                        .changed()
+                                        && let Some(count) = size.system_count()
+                                    {
+                                        self.system_count = count;
+                                        if self.system_count >= 200
+                                            && self.galaxy_shape.minimum_system_count()
+                                                > self.system_count
+                                        {
+                                            self.galaxy_shape = GalaxyShape::Elliptical;
+                                        }
+                                    }
+                                }
+                            });
+
+                        if ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.system_count,
+                                    MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                                )
+                                .text("Star systems")
+                                .step_by(1.0),
                             )
-                            .text("Star systems")
-                            .step_by(1.0),
-                        );
+                            .changed()
+                        {
+                            self.galaxy_size = GalaxySize::Custom;
+                            if self.system_count >= 200
+                                && self.galaxy_shape.minimum_system_count() > self.system_count
+                            {
+                                self.galaxy_shape = GalaxyShape::Elliptical;
+                            }
+                        }
 
                         if ui
                             .add_sized(
@@ -458,19 +507,44 @@ impl eframe::App for StellarReachApp {
 
         egui::CentralPanel::default().show(context, |ui| {
             if let Some(system_id) = self.system_view {
-                if let Some(system) = self
-                    .session
-                    .galaxy()
+                let galaxy = self.session.galaxy();
+                let neighbors = galaxy
+                    .graph()
+                    .edges()
+                    .values()
+                    .filter(|edge| edge.from == system_id)
+                    .filter_map(|edge| {
+                        let neighbor = galaxy
+                            .systems()
+                            .iter()
+                            .find(|system| system.id == edge.to)?;
+                        Some((
+                            neighbor.id,
+                            neighbor.name.clone(),
+                            edge.tags.contains("highway"),
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+
+                let next_system = if let Some(system) = galaxy
                     .systems()
                     .iter()
                     .find(|system| system.id == system_id)
                 {
-                    draw_system_view(ui, system);
+                    draw_system_view(ui, system, &neighbors)
                 } else {
                     ui.heading("System no longer exists");
                     if ui.button("Back to galaxy").clicked() {
                         self.system_view = None;
                     }
+                    None
+                };
+
+                if let Some(next_system_id) = next_system {
+                    self.selected_system = Some(next_system_id);
+                    self.system_view = Some(next_system_id);
+                    self.status_message =
+                        format!("Followed hyperlane to system {}.", next_system_id.0);
                 }
             } else {
                 ui.horizontal(|ui| {
@@ -553,9 +627,11 @@ fn draw_galaxy_map(
         }
     }
 
-    // Fit X and Y independently so wide galaxy layouts use the available map area.
-    let fit_x = (rect.width() - 72.0).max(100.0) / (max_x * 2.0);
-    let fit_y = (rect.height() - 72.0).max(100.0) / (max_y * 2.0);
+    // Fit the complete generated world envelope, not only the furthest sampled stars.
+    // The small margin also keeps edge systems and their selection footprints on-screen.
+    let map_radius = galaxy.radius() as f32 * 1.08;
+    let fit_x = (rect.width() - 72.0).max(100.0) / (map_radius * 2.0);
+    let fit_y = (rect.height() - 72.0).max(100.0) / (map_radius * 2.0);
     let fit_scale = fit_x.min(fit_y).max(0.01);
 
     // Zoom toward the pointer, like a strategy-game map camera.
@@ -705,9 +781,11 @@ fn draw_galaxy_map(
         );
     }
 
-    let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.85, 4.0);
-    // Flat-top hexagons use the same world-space footprint that the generator reserves.
-    let system_hex_radius = (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).clamp(1.5, 12.0);
+    let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.65, 4.0);
+    // The visible selection hex uses the exact generator footprint in screen space.
+    // A separate minimum hit radius keeps systems selectable when the whole galaxy is fitted.
+    let system_hex_radius = crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale;
+    let system_hit_radius = system_hex_radius.max(5.5);
 
     for system in galaxy.systems() {
         let Some(position) = galaxy
@@ -721,29 +799,7 @@ fn draw_galaxy_map(
         let screen_position = to_screen(position);
         let [star_red, star_green, star_blue] = system.star_class.rgb();
 
-        let (marker_red, marker_green, marker_blue, marker_alpha) =
-            if let Some(owner) = empires.owner_of_system(system.id) {
-                let [red, green, blue] = owner.color();
-                (red, green, blue, 112)
-            } else {
-                (star_red, star_green, star_blue, 72)
-            };
-        let marker_fill = egui::Color32::from_rgba_unmultiplied(5, 10, 22, 38);
-        painter.add(egui::Shape::convex_polygon(
-            hexagon_vertices(screen_position, system_hex_radius),
-            marker_fill,
-            egui::Stroke::new(
-                0.7_f32,
-                egui::Color32::from_rgba_unmultiplied(
-                    marker_red,
-                    marker_green,
-                    marker_blue,
-                    marker_alpha,
-                ),
-            ),
-        ));
-
-        if selected_system == Some(system.id) {
+        if selected_system == Some(system.id) && system_hex_radius > 0.25 {
             painter.add(egui::Shape::convex_polygon(
                 hexagon_vertices(screen_position, system_hex_radius),
                 egui::Color32::TRANSPARENT,
@@ -793,7 +849,7 @@ fn draw_galaxy_map(
                 continue;
             };
             let screen_position = to_screen(position);
-            if point_in_flat_top_hexagon(pointer, screen_position, system_hex_radius) {
+            if point_in_flat_top_hexagon(pointer, screen_position, system_hit_radius) {
                 let distance = pointer.distance(screen_position);
                 if hovered.is_none_or(|(_, closest_distance)| distance < closest_distance) {
                     hovered = Some((system.id, distance));
@@ -810,6 +866,7 @@ fn draw_galaxy_map(
             .nodes()
             .get(&hovered_id)
             .and_then(|node| node.position)
+        && system_hex_radius > 0.25
     {
         painter.add(egui::Shape::convex_polygon(
             hexagon_vertices(to_screen(position), system_hex_radius),
@@ -874,7 +931,12 @@ fn point_in_flat_top_hexagon(point: egui::Pos2, center: egui::Pos2, radius: f32)
     dx <= radius && dy <= radius * sqrt_three * 0.5 && sqrt_three * dx + dy <= sqrt_three * radius
 }
 
-fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
+fn draw_system_view(
+    ui: &mut egui::Ui,
+    system: &StarSystem,
+    neighbors: &[(NodeId, String, bool)],
+) -> Option<NodeId> {
+    let mut next_system = None;
     ui.heading(format!("{} · System view", system.name));
     ui.label(format!(
         "{} · {} stellar component(s) · {} asteroid belt(s)",
@@ -882,7 +944,23 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
         system.stellar_components,
         system.asteroid_belts
     ));
-    ui.label("Planetary orbits are shown to scale relative to this system.");
+    ui.label("Planetary orbits and asteroid belts use this system's generated orbital distances.");
+    if !neighbors.is_empty() {
+        ui.add_space(4.0);
+        ui.strong("Hyperlane exits");
+        ui.horizontal_wrapped(|ui| {
+            for (system_id, system_name, is_highway) in neighbors {
+                let label = if *is_highway {
+                    format!("{system_name} · Highway")
+                } else {
+                    system_name.clone()
+                };
+                if ui.small_button(label).clicked() {
+                    next_system = Some(*system_id);
+                }
+            }
+        });
+    }
     ui.add_space(8.0);
 
     let desired_size = egui::vec2(
@@ -919,21 +997,73 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
     }
 
     let [star_red, star_green, star_blue] = system.star_class.rgb();
-    painter.circle_filled(
-        center,
-        18.0,
-        egui::Color32::from_rgba_unmultiplied(star_red, star_green, star_blue, 24),
-    );
-    painter.circle_filled(
-        center,
-        8.0,
-        egui::Color32::from_rgb(star_red, star_green, star_blue),
-    );
-    painter.circle_stroke(
-        center,
-        12.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 222, 169)),
-    );
+    let component_count = system.stellar_components.clamp(1, 3) as usize;
+    if component_count == 1 {
+        painter.circle_filled(
+            center,
+            18.0,
+            egui::Color32::from_rgba_unmultiplied(star_red, star_green, star_blue, 24),
+        );
+        painter.circle_filled(
+            center,
+            8.0,
+            egui::Color32::from_rgb(star_red, star_green, star_blue),
+        );
+        painter.circle_stroke(
+            center,
+            12.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 222, 169)),
+        );
+    } else {
+        let stellar_orbit_radius = 9.5_f32;
+        painter.circle_stroke(
+            center,
+            stellar_orbit_radius,
+            egui::Stroke::new(
+                0.65_f32,
+                egui::Color32::from_rgba_unmultiplied(170, 190, 220, 100),
+            ),
+        );
+        for component in 0..component_count {
+            let angle = component as f32 * std::f32::consts::TAU / component_count as f32;
+            let position = center
+                + egui::vec2(
+                    angle.cos() * stellar_orbit_radius * 0.52,
+                    angle.sin() * stellar_orbit_radius * 0.52,
+                );
+            let brightness = if component == 0 { 1.0 } else { 0.78 };
+            let color = egui::Color32::from_rgb(
+                (star_red as f32 * brightness) as u8,
+                (star_green as f32 * brightness) as u8,
+                (star_blue as f32 * brightness) as u8,
+            );
+            let star_radius = if component == 0 { 6.8 } else { 5.2 };
+            painter.circle_filled(position, star_radius + 5.0, color.gamma_multiply(0.20));
+            painter.circle_filled(position, star_radius, color);
+        }
+    }
+
+    // Asteroid belts sit in real gaps between generated planetary orbits.
+    for (belt_index, belt_orbit) in system.asteroid_belt_orbits.iter().enumerate() {
+        let belt_radius = *belt_orbit as f32 * orbit_scale;
+        for particle in 0..96 {
+            if (particle + belt_index * 11) % 6 >= 4 {
+                continue;
+            }
+            let angle = particle as f32 * std::f32::consts::TAU / 96.0;
+            let radial_jitter = ((particle * 7 + belt_index * 3) % 5) as f32 - 2.0;
+            let radius = belt_radius + radial_jitter * 0.65;
+            let position = egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y - angle.sin() * radius,
+            );
+            painter.circle_filled(
+                position,
+                0.65 + (particle % 3) as f32 * 0.18,
+                egui::Color32::from_rgba_unmultiplied(181, 151, 119, 170),
+            );
+        }
+    }
 
     for planet in &system.planets {
         let angle = (planet.orbital_angle_degrees as f32).to_radians();
@@ -957,13 +1087,21 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
             egui::Color32::from_rgb(210, 221, 235),
         );
 
-        for (moon_index, _moon) in planet.moons.iter().enumerate() {
-            let moon_angle = angle + moon_index as f32 * 1.8;
-            let moon_radius = 12.0 + moon_index as f32 * 3.0;
+        for moon in &planet.moons {
+            let moon_orbit_radius = (moon.orbital_distance as f32 * 0.32).clamp(4.0, 18.0);
+            painter.circle_stroke(
+                position,
+                moon_orbit_radius,
+                egui::Stroke::new(
+                    0.45_f32,
+                    egui::Color32::from_rgba_unmultiplied(140, 160, 185, 90),
+                ),
+            );
+            let moon_angle = (moon.orbital_angle_degrees as f32).to_radians();
             let moon_position = position
                 + egui::vec2(
-                    moon_angle.cos() * moon_radius,
-                    moon_angle.sin() * moon_radius,
+                    moon_angle.cos() * moon_orbit_radius,
+                    moon_angle.sin() * moon_orbit_radius,
                 );
             painter.circle_filled(moon_position, 1.7, egui::Color32::from_rgb(190, 205, 220));
         }
@@ -1014,6 +1152,7 @@ fn draw_system_view(ui: &mut egui::Ui, system: &StarSystem) {
                 });
             }
         });
+    next_system
 }
 
 fn planet_color(planet_type: PlanetType) -> egui::Color32 {
