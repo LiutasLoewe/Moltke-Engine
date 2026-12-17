@@ -65,6 +65,71 @@ impl GalaxyShape {
     }
 }
 
+/// Named galaxy sizes inspired by the established grand-strategy size ladder.
+/// Custom keeps Stellar Reach's wider 8–1,500 system range available.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GalaxySize {
+    Tiny,
+    Small,
+    #[default]
+    Medium,
+    Large,
+    VeryLarge,
+    Custom,
+}
+
+impl GalaxySize {
+    pub const ALL: [Self; 6] = [
+        Self::Tiny,
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::VeryLarge,
+        Self::Custom,
+    ];
+
+    pub const PRESETS: [Self; 5] = [
+        Self::Tiny,
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::VeryLarge,
+    ];
+
+    pub const fn system_count(self) -> Option<usize> {
+        match self {
+            Self::Tiny => Some(200),
+            Self::Small => Some(400),
+            Self::Medium => Some(600),
+            Self::Large => Some(800),
+            Self::VeryLarge => Some(1_000),
+            Self::Custom => None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Tiny => "Tiny",
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+            Self::VeryLarge => "Very Large",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn from_system_count(count: usize) -> Self {
+        match count {
+            200 => Self::Tiny,
+            400 => Self::Small,
+            600 => Self::Medium,
+            800 => Self::Large,
+            1_000 => Self::VeryLarge,
+            _ => Self::Custom,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StarClass {
     OType,
@@ -1083,6 +1148,17 @@ mod tests {
                     .expect("generated system has a position")
             })
             .collect()
+    }
+
+    #[test]
+    fn named_galaxy_sizes_match_the_documented_system_ladder() {
+        assert_eq!(GalaxySize::Tiny.system_count(), Some(200));
+        assert_eq!(GalaxySize::Small.system_count(), Some(400));
+        assert_eq!(GalaxySize::Medium.system_count(), Some(600));
+        assert_eq!(GalaxySize::Large.system_count(), Some(800));
+        assert_eq!(GalaxySize::VeryLarge.system_count(), Some(1_000));
+        assert_eq!(GalaxySize::Custom.system_count(), None);
+        assert_eq!(GalaxySize::from_system_count(1_500), GalaxySize::Custom);
     }
 
     #[test]
