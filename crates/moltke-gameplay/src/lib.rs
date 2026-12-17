@@ -1,7 +1,8 @@
 //! Optional, genre-neutral gameplay state and deterministic rule helpers.
 
 use moltke_core::{
-    ClockError, CommandOutcome, EdgeId, EntityId, MapGraph, Path, QueuedCommand, Simulation, Tick,
+    ClockError, CommandOutcome, EdgeId, EntityId, MapGraph, NodeId, Path, QueuedCommand,
+    Simulation, Tick,
 };
 use moltke_events::{EventCatalog, EventEngine, EventEngineError};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub enum GameplayModule {
 pub struct GameplayState {
     active_modules: BTreeSet<GameplayModule>,
     pub diplomacy: DiplomacyState,
+    #[serde(default)]
+    pub territories: TerritoryOwnership,
     pub economy: EconomyState,
     pub military: MilitaryState,
     pub logistics: LogisticsState,
@@ -52,8 +55,15 @@ impl GameplayState {
         &self.active_modules
     }
 
+    /// Accepts peace terms and applies any territorial transfers atomically.
+    pub fn accept_peace(&mut self, offer_id: u64) -> Result<PeaceOffer, GameplayError> {
+        self.diplomacy
+            .accept_peace_with_territories(offer_id, &mut self.territories)
+    }
+
     pub fn validate(&self, graph: &MapGraph) -> Result<(), GameplayError> {
         self.diplomacy.validate()?;
+        self.territories.validate(graph)?;
         self.economy.validate()?;
         self.military.validate(graph)?;
         self.logistics.validate(graph)?;
@@ -640,6 +650,40 @@ pub struct War {
     pub warscore_bp: i16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TerritoryTransfer {
+    pub node: NodeId,
+    pub recipient: EntityId,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TerritoryOwnership {
+    owners: BTreeMap<NodeId, EntityId>,
+}
+
+impl TerritoryOwnership {
+    pub fn owner(&self, node: NodeId) -> Option<EntityId> {
+        self.owners.get(&node).copied()
+    }
+
+    pub fn set_owner(&mut self, node: NodeId, owner: EntityId) -> Option<EntityId> {
+        self.owners.insert(node, owner)
+    }
+
+    pub fn owners(&self) -> &BTreeMap<NodeId, EntityId> {
+        &self.owners
+    }
+
+    fn validate(&self, graph: &MapGraph) -> Result<(), GameplayError> {
+        for node in self.owners.keys() {
+            if !graph.nodes().contains_key(node) {
+                return Err(GameplayError::UnknownTerritory(*node));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PeaceOffer {
     pub id: u64,
@@ -647,6 +691,8 @@ pub struct PeaceOffer {
     pub proposer: EntityId,
     pub recipient: EntityId,
     pub terms: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub transfers: Vec<TerritoryTransfer>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -715,12 +761,10 @@ impl DiplomacyState {
     }
 
     pub fn propose_peace(&mut self, offer: PeaceOffer) -> Result<(), GameplayError> {
-        if offer.id == 0
-            || offer.proposer == offer.recipient
-            || !self.wars.contains_key(&offer.war_id)
-            || offer.terms.is_empty()
-            || offer.terms.keys().any(|key| !valid_key(key))
-        {
+        let Some(war) = self.wars.get(&offer.war_id) else {
+            return Err(GameplayError::InvalidPeaceOffer(offer.id));
+        };
+        if !valid_peace_offer(&offer, war) {
             return Err(GameplayError::InvalidPeaceOffer(offer.id));
         }
         if self.peace_offers.contains_key(&offer.id) {
@@ -733,8 +777,54 @@ impl DiplomacyState {
     pub fn accept_peace(&mut self, offer_id: u64) -> Result<PeaceOffer, GameplayError> {
         let offer = self
             .peace_offers
+            .get(&offer_id)
+            .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
+        if !offer.transfers.is_empty() {
+            return Err(GameplayError::TerritoryStateRequired(offer_id));
+        }
+        let offer = self
+            .peace_offers
             .remove(&offer_id)
             .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
+        self.wars.remove(&offer.war_id);
+        Ok(offer)
+    }
+
+    pub fn accept_peace_with_territories(
+        &mut self,
+        offer_id: u64,
+        territories: &mut TerritoryOwnership,
+    ) -> Result<PeaceOffer, GameplayError> {
+        let offer = self
+            .peace_offers
+            .get(&offer_id)
+            .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
+        let war = self
+            .wars
+            .get(&offer.war_id)
+            .ok_or(GameplayError::InvalidPeaceOffer(offer_id))?;
+        if !valid_peace_offer(offer, war) {
+            return Err(GameplayError::InvalidPeaceOffer(offer_id));
+        }
+
+        let mut transfers = offer.transfers.clone();
+        transfers.sort_by_key(|transfer| transfer.node);
+        for transfer in &transfers {
+            let owner = territories
+                .owner(transfer.node)
+                .ok_or(GameplayError::UnknownTerritory(transfer.node))?;
+            if !on_opposite_sides(war, owner, transfer.recipient) {
+                return Err(GameplayError::InvalidTerritoryTransfer(transfer.node));
+            }
+        }
+
+        let offer = self
+            .peace_offers
+            .remove(&offer_id)
+            .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
+        for transfer in transfers {
+            let _ = territories.set_owner(transfer.node, transfer.recipient);
+        }
         self.wars.remove(&offer.war_id);
         Ok(offer)
     }
@@ -773,12 +863,10 @@ impl DiplomacyState {
             validate_war(war)?;
         }
         for (id, offer) in &self.peace_offers {
-            if *id != offer.id
-                || offer.proposer == offer.recipient
-                || !self.wars.contains_key(&offer.war_id)
-                || offer.terms.is_empty()
-                || offer.terms.keys().any(|key| !valid_key(key))
-            {
+            let Some(war) = self.wars.get(&offer.war_id) else {
+                return Err(GameplayError::InvalidPeaceOffer(*id));
+            };
+            if *id != offer.id || !valid_peace_offer(offer, war) {
                 return Err(GameplayError::InvalidPeaceOffer(*id));
             }
         }
@@ -811,6 +899,32 @@ fn validate_war(war: &War) -> Result<(), GameplayError> {
         return Err(GameplayError::InvalidWar(war.id));
     }
     Ok(())
+}
+
+fn on_same_side(war: &War, first: EntityId, second: EntityId) -> bool {
+    (war.attackers.contains(&first) && war.attackers.contains(&second))
+        || (war.defenders.contains(&first) && war.defenders.contains(&second))
+}
+
+fn on_opposite_sides(war: &War, first: EntityId, second: EntityId) -> bool {
+    (war.attackers.contains(&first) && war.defenders.contains(&second))
+        || (war.defenders.contains(&first) && war.attackers.contains(&second))
+}
+
+fn valid_peace_offer(offer: &PeaceOffer, war: &War) -> bool {
+    if offer.id == 0
+        || !on_opposite_sides(war, offer.proposer, offer.recipient)
+        || offer.terms.is_empty()
+        || offer.terms.keys().any(|key| !valid_key(key))
+    {
+        return false;
+    }
+
+    let mut transferred_nodes = BTreeSet::new();
+    offer.transfers.iter().all(|transfer| {
+        transferred_nodes.insert(transfer.node)
+            && on_same_side(war, offer.proposer, transfer.recipient)
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -1510,6 +1624,9 @@ pub enum GameplayError {
     InvalidPeaceOffer(u64),
     DuplicatePeaceOffer(u64),
     UnknownPeaceOffer(u64),
+    TerritoryStateRequired(u64),
+    UnknownTerritory(NodeId),
+    InvalidTerritoryTransfer(NodeId),
     InvalidUnitStack(UnitStackId),
     DuplicateUnitStack(UnitStackId),
     UnknownUnitStack(UnitStackId),
@@ -1925,10 +2042,80 @@ mod tests {
                 proposer: EntityId(1),
                 recipient: EntityId(2),
                 terms: BTreeMap::from([("white_peace".to_owned(), 1)]),
+                transfers: Vec::new(),
             })
             .expect("valid peace offer");
         assert_eq!(diplomacy.accept_peace(3).expect("accepted offer").war_id, 7);
         assert!(diplomacy.wars().is_empty());
+    }
+
+    #[test]
+    fn territorial_peace_validates_every_transfer_before_committing() {
+        let attacker = EntityId(1);
+        let defender = EntityId(2);
+        let mut gameplay = GameplayState::default();
+        gameplay
+            .diplomacy
+            .declare_war(War {
+                id: 8,
+                casus_belli: "border_dispute".to_owned(),
+                attackers: BTreeSet::from([attacker]),
+                defenders: BTreeSet::from([defender]),
+                warscore_bp: 500,
+            })
+            .expect("valid war");
+        let _ = gameplay.territories.set_owner(NodeId(10), defender);
+        gameplay
+            .diplomacy
+            .propose_peace(PeaceOffer {
+                id: 9,
+                war_id: 8,
+                proposer: attacker,
+                recipient: defender,
+                terms: BTreeMap::from([("cede_territory".to_owned(), 1)]),
+                transfers: vec![
+                    TerritoryTransfer {
+                        node: NodeId(10),
+                        recipient: attacker,
+                    },
+                    TerritoryTransfer {
+                        node: NodeId(11),
+                        recipient: attacker,
+                    },
+                ],
+            })
+            .expect("valid peace offer");
+
+        assert_eq!(
+            gameplay.diplomacy.accept_peace(9),
+            Err(GameplayError::TerritoryStateRequired(9))
+        );
+        assert_eq!(
+            gameplay.accept_peace(9),
+            Err(GameplayError::UnknownTerritory(NodeId(11)))
+        );
+        assert_eq!(gameplay.territories.owner(NodeId(10)), Some(defender));
+        assert!(gameplay.diplomacy.wars().contains_key(&8));
+        assert!(gameplay.diplomacy.peace_offers().contains_key(&9));
+
+        let _ = gameplay.territories.set_owner(NodeId(11), attacker);
+        assert_eq!(
+            gameplay.accept_peace(9),
+            Err(GameplayError::InvalidTerritoryTransfer(NodeId(11)))
+        );
+        assert_eq!(gameplay.territories.owner(NodeId(10)), Some(defender));
+        assert!(gameplay.diplomacy.wars().contains_key(&8));
+
+        let _ = gameplay.territories.set_owner(NodeId(11), defender);
+        gameplay.accept_peace(9).expect("all terms accepted");
+        assert_eq!(gameplay.territories.owner(NodeId(10)), Some(attacker));
+        assert_eq!(gameplay.territories.owner(NodeId(11)), Some(attacker));
+        assert!(gameplay.diplomacy.wars().is_empty());
+        assert!(gameplay.diplomacy.peace_offers().is_empty());
+        let encoded = serde_json::to_string(&gameplay.territories).expect("serialize ownership");
+        let decoded: TerritoryOwnership =
+            serde_json::from_str(&encoded).expect("deserialize ownership");
+        assert_eq!(decoded, gameplay.territories);
     }
 
     #[test]
@@ -1966,6 +2153,63 @@ mod tests {
 
         assert_eq!(loaded.simulation(), campaign.simulation());
         assert_eq!(loaded.gameplay(), campaign.gameplay());
+    }
+
+    #[test]
+    fn campaign_save_defaults_new_territory_fields_for_older_payloads() {
+        let attacker = EntityId(1);
+        let defender = EntityId(2);
+        let mut gameplay = GameplayState::default();
+        gameplay
+            .diplomacy
+            .declare_war(War {
+                id: 12,
+                casus_belli: "resource_dispute".to_owned(),
+                attackers: BTreeSet::from([attacker]),
+                defenders: BTreeSet::from([defender]),
+                warscore_bp: 0,
+            })
+            .expect("valid war");
+        gameplay
+            .diplomacy
+            .propose_peace(PeaceOffer {
+                id: 13,
+                war_id: 12,
+                proposer: attacker,
+                recipient: defender,
+                terms: BTreeMap::from([("white_peace".to_owned(), 1)]),
+                transfers: Vec::new(),
+            })
+            .expect("valid peace offer");
+        let campaign = Campaign::new(Simulation::new(92), gameplay);
+        let mut payload: serde_json::Value =
+            serde_json::from_str(&campaign.to_save_json().expect("serialize campaign"))
+                .expect("valid campaign JSON");
+        let gameplay_payload = payload["gameplay"]
+            .as_object_mut()
+            .expect("gameplay object");
+        gameplay_payload.remove("territories");
+        let offers = payload["gameplay"]["diplomacy"]["peace_offers"]
+            .as_object_mut()
+            .expect("peace offers object");
+        offers
+            .values_mut()
+            .next()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("transfers");
+
+        let loaded = Campaign::from_save_json(
+            &serde_json::to_string(&payload).expect("serialize old campaign payload"),
+        )
+        .expect("load old campaign payload");
+        assert_eq!(loaded.gameplay().territories, TerritoryOwnership::default());
+        assert!(
+            loaded.gameplay().diplomacy.peace_offers()[&13]
+                .transfers
+                .is_empty()
+        );
     }
 
     #[test]

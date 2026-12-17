@@ -18,9 +18,9 @@
 
 **Implemented:** PNG/BMP RGB region import, grayscale heightmap reading, adjacency graph creation, seeded grid generation, initial diplomacy/relations/treaties/warscore, resource stockpiles and production rules, population needs/ideology shares, unit movement/supply consumption, campaign save bundling, deterministic parallel utility scoring, and a fixed campaign tick order coordinating event evaluation, core commands, and enabled gameplay modules. Economy tick updates are staged before inventory changes are committed.
 
-**Implemented additions:** trade-route stock movement with shared, configurable per-edge capacity, battle resolution tied to warscore, peace offers, technology prerequisite/progress state, mission progress state, and observer/performance measurement types. The modules are campaign-saveable and advance in the fixed gameplay phase.
+**Implemented additions:** trade-route stock movement with shared, configurable per-edge capacity, battle resolution tied to warscore, technology prerequisite/progress state, mission progress state, and observer/performance measurement types. Peace offers can include validated territory transfers between opposing war sides; acceptance checks every transfer before applying any, and generic node ownership is campaign-saveable. The modules advance in the fixed gameplay phase.
 
-**Still required:** supply-flow modeling, province transfer terms, government/cores/buildings, complete pops and ideology simulation, richer AI candidate generation, and simulation-integrated system registration.
+**Still required:** supply-flow modeling, government/cores/buildings, complete pops and ideology simulation, richer AI candidate generation, and simulation-integrated system registration.
 
 ## Milestone 4 — Renderer, UI, tools, and reference game
 

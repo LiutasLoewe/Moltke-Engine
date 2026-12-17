@@ -19,7 +19,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - A deterministic TOML system schedule, validated Rust runtime handlers, and a content fingerprint covering effective mounted paths, sources, and bytes.
 - Lua 5.4 command execution against read-only country/province snapshots, isolated VMs, disabled implicit randomness, memory caps, and instruction budgets.
 - Initial optional diplomacy, economy, population, and unit-movement state, plus deterministic parallel utility scoring.
-- Optional trade-route logistics, deterministic battle resolution, peace offers, technology prerequisites, mission progress, and observer/performance measurement types.
+- Optional trade-route logistics, deterministic battle resolution, peace offers with territorial transfer terms, technology prerequisites, mission progress, and observer/performance measurement types.
 - `Campaign::advance_tick` coordinates event evaluation, core commands, and enabled gameplay modules in a fixed phase order. Economy changes are planned before commit so arithmetic errors do not leave partial production or population consumption.
 - Renderer-neutral graph snapshots, ordered tag-driven map modes, typed UI fields, and bounded nested tooltips.
 
@@ -30,7 +30,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `moltke-modding`: Lua 5.4 sandbox and typed command bridge.
 - `moltke-events`: event catalog, trigger evaluation, choices, and effect scheduling.
 - `moltke-map`: RGB/heightmap import and procedural grid generation.
-- `moltke-gameplay`: optional diplomacy, economy, population, military movement, and campaign saves.
+- `moltke-gameplay`: optional diplomacy, generic territory ownership, economy, population, military movement, and campaign saves.
 - `Campaign::advance_tick`: deterministic orchestration across events, the core tick, and gameplay modules.
 - `moltke-ai`: deterministic utility scoring and command ordering.
 - `moltke-presentation`: renderer-neutral map snapshots and data-bound UI payloads.
