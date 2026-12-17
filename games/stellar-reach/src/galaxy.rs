@@ -442,6 +442,15 @@ impl Galaxy {
         if !(MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT).contains(&system_count) {
             return Err(GalaxyError::InvalidSystemCount(system_count));
         }
+        // Custom maps below the named Stellaris-style size ladder remain flexible.
+        // At named sizes and above, enforce the selected shape's documented minimum.
+        if system_count >= 200 && system_count < shape.minimum_system_count() {
+            return Err(GalaxyError::ShapeRequiresLargerGalaxy {
+                shape,
+                minimum: shape.minimum_system_count(),
+                actual: system_count,
+            });
+        }
 
         let mut rng = DeterministicRng::seeded(seed);
         let radius = radius_for_system_count(system_count);
@@ -1178,6 +1187,11 @@ fn integer_sqrt(value: u64) -> u64 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GalaxyError {
     InvalidSystemCount(usize),
+    ShapeRequiresLargerGalaxy {
+        shape: GalaxyShape,
+        minimum: usize,
+        actual: usize,
+    },
     IdentifierOverflow,
     SpatialPackingFailed { placed: usize, requested: usize },
     Graph(GraphError),
@@ -1189,6 +1203,15 @@ impl std::fmt::Display for GalaxyError {
             Self::InvalidSystemCount(count) => write!(
                 formatter,
                 "galaxy system count must be between {MIN_SYSTEM_COUNT} and {MAX_SYSTEM_COUNT}, got {count}"
+            ),
+            Self::ShapeRequiresLargerGalaxy {
+                shape,
+                minimum,
+                actual,
+            } => write!(
+                formatter,
+                "{} galaxies require at least {minimum} systems at named sizes; got {actual}",
+                shape.label()
             ),
             Self::IdentifierOverflow => formatter.write_str("galaxy identifier overflow"),
             Self::SpatialPackingFailed { placed, requested } => write!(
@@ -1234,6 +1257,26 @@ mod tests {
         assert_eq!(GalaxyShape::Cartwheel.minimum_system_count(), 600);
         assert_eq!(GalaxyShape::Spoked.minimum_system_count(), 600);
         assert_eq!(GalaxyShape::Spiral6.minimum_system_count(), 800);
+    }
+
+    #[test]
+    fn shape_minimums_are_enforced_by_generator_but_custom_small_maps_remain_available() {
+        assert!(matches!(
+            Galaxy::generate_with_shape(17, 799, GalaxyShape::Spiral6),
+            Err(GalaxyError::ShapeRequiresLargerGalaxy {
+                shape: GalaxyShape::Spiral6,
+                minimum: 800,
+                actual: 799
+            })
+        ));
+        assert!(
+            Galaxy::generate_with_shape(17, 100, GalaxyShape::Spiral6).is_ok(),
+            "custom maps below the named size ladder remain flexible"
+        );
+        assert!(
+            Galaxy::generate_with_shape(17, 800, GalaxyShape::Spiral6).is_ok(),
+            "the minimum named size for six-arm spirals is valid"
+        );
     }
 
     #[test]
@@ -1283,7 +1326,8 @@ mod tests {
     #[test]
     fn every_galaxy_shape_generates_distinct_spaced_positions() {
         for shape in GalaxyShape::ALL {
-            let galaxy = Galaxy::generate_with_shape(8080, 180, shape)
+            let system_count = 180_usize.max(shape.minimum_system_count());
+            let galaxy = Galaxy::generate_with_shape(8080, system_count, shape)
                 .unwrap_or_else(|error| panic!("{shape:?} generation failed: {error}"));
             let positions = positions(&galaxy);
             assert_eq!(galaxy.shape(), shape);
