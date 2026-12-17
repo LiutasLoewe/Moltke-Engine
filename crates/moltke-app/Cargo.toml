@@ -10,5 +10,6 @@ description = "Interactive desktop shell and map/scenario editor for Moltke"
 eframe.workspace = true
 moltke-core = { path = "../moltke-core" }
 moltke-presentation = { path = "../moltke-presentation" }
+moltke-renderer = { path = "../moltke-renderer" }
 serde.workspace = true
 serde_json.workspace = true

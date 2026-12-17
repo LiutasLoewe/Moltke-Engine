@@ -34,9 +34,9 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `Campaign::advance_tick`: deterministic orchestration across events, the core tick, and gameplay modules.
 - `moltke-ai`: deterministic utility scoring and command ordering.
 - `moltke-presentation`: renderer-neutral map snapshots and data-bound UI payloads.
-- `moltke-renderer`: surface-independent `wgpu` 2D/isometric graph rendering for immutable map snapshots.
+- `moltke-renderer`: surface-independent `wgpu` 2D/isometric graph rendering for immutable map snapshots, composed in the desktop app through an egui paint callback.
 - `moltke-runtime`: validates Rust system handlers against the TOML schedule, plans each handler against one immutable snapshot, and queues the resulting typed command batch for the next tick.
-- `moltke-app`: `eframe` desktop shell with interactive map modes, tick controls, province inspection, and JSON map/scenario editing.
+- `moltke-app`: WGPU-backed `eframe` desktop shell with interactive map modes, tick controls, province inspection, JSON map/scenario editing, and GPU-rendered graph maps.
 - `moltke-net`: transport-independent lockstep coordinator with peer input barriers and bounded state-hash verification history. It does not provide socket transport or rollback.
 
 ## Build
@@ -58,7 +58,7 @@ Push a version tag matching the workspace version (for example, `v0.1.0`) to cre
 
 ## 1.0 status
 
-This is an early, incomplete engine foundation. `moltke-renderer` draws graph nodes and links into a caller-owned GPU target; it does not yet draw province polygons or terrain rasters, and the egui desktop shell still uses its own painter. The shell and scenario editor are prototypes, not a complete authoring suite. Full logistics and economy, configurable combat, production mission/research content, observer tooling, a complete reference game, the 8 GB memory target, and the 10-ticks/s stress target remain unfinished. The lockstep crate is a coordination primitive only; production online multiplayer remains planned after 1.0.
+This is an early, incomplete engine foundation. `moltke-renderer` draws graph nodes and links through the desktop app's WGPU paint callback; it does not yet draw province polygons or terrain rasters. The shell and scenario editor are prototypes, not a complete authoring suite. Full logistics and economy, configurable combat, production mission/research content, observer tooling, a complete reference game, the 8 GB memory target, and the 10-ticks/s stress target remain unfinished. The lockstep crate is a coordination primitive only; production online multiplayer remains planned after 1.0.
 
 The tracked repository contains Rust engine code and no Godot project or GDScript source. Lua is reserved for mod behavior.
 

@@ -7,8 +7,11 @@ use moltke_presentation::{
     MapModeDefinition, MapModeId, MapRenderSnapshot, NodeStyle, TooltipNode, UiDataView, UiField,
     UiValue,
 };
+use moltke_renderer::{GpuMapRenderer, MapMesh, RenderSettings, build_map_mesh};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const TICKS_PER_FRAME_LIMIT: u32 = 8;
@@ -191,6 +194,68 @@ enum EditorTool {
     Connect,
 }
 
+struct WgpuMapCallback {
+    mesh: MapMesh,
+    target_format: eframe::wgpu::TextureFormat,
+    error_sink: Arc<Mutex<Option<String>>>,
+    prepared: AtomicBool,
+}
+
+impl WgpuMapCallback {
+    fn report_error(&self, message: String) {
+        if let Ok(mut error) = self.error_sink.lock() {
+            *error = Some(message);
+        }
+    }
+}
+
+impl eframe::egui_wgpu::CallbackTrait for WgpuMapCallback {
+    fn prepare(
+        &self,
+        device: &eframe::wgpu::Device,
+        queue: &eframe::wgpu::Queue,
+        _screen_descriptor: &eframe::egui_wgpu::ScreenDescriptor,
+        _egui_encoder: &mut eframe::wgpu::CommandEncoder,
+        callback_resources: &mut eframe::egui_wgpu::CallbackResources,
+    ) -> Vec<eframe::wgpu::CommandBuffer> {
+        self.prepared.store(false, Ordering::Relaxed);
+        if callback_resources.get::<GpuMapRenderer>().is_none() {
+            let _ = callback_resources.insert(GpuMapRenderer::new(device, self.target_format));
+        }
+        let Some(renderer) = callback_resources.get_mut::<GpuMapRenderer>() else {
+            self.report_error("could not create the GPU map renderer".to_owned());
+            return Vec::new();
+        };
+        if renderer.format() != self.target_format {
+            self.report_error("GPU map target format changed after initialization".to_owned());
+            return Vec::new();
+        }
+        match renderer.prepare(device, queue, &self.mesh) {
+            Ok(()) => self.prepared.store(true, Ordering::Relaxed),
+            Err(error) => self.report_error(format!("GPU map upload failed: {error:?}")),
+        }
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _info: eframe::egui::PaintCallbackInfo,
+        render_pass: &mut eframe::wgpu::RenderPass<'static>,
+        callback_resources: &eframe::egui_wgpu::CallbackResources,
+    ) {
+        if !self.prepared.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(renderer) = callback_resources.get::<GpuMapRenderer>() else {
+            self.report_error("GPU map renderer was not prepared".to_owned());
+            return;
+        };
+        if let Err(error) = renderer.paint(render_pass, &self.mesh) {
+            self.report_error(format!("GPU map draw failed: {error:?}"));
+        }
+    }
+}
+
 pub struct MoltkeApp {
     scenario: ScenarioDocument,
     simulation: Simulation,
@@ -206,11 +271,17 @@ pub struct MoltkeApp {
     file_path: String,
     error: Option<String>,
     next_sequence: u64,
+    gpu_target_format: Option<eframe::wgpu::TextureFormat>,
+    gpu_render_error: Arc<Mutex<Option<String>>>,
 }
 
 impl MoltkeApp {
-    pub fn new(_creation_context: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(creation_context: &eframe::CreationContext<'_>) -> Self {
         let scenario = ScenarioDocument::demo();
+        let gpu_target_format = creation_context
+            .wgpu_render_state
+            .as_ref()
+            .map(|state| state.target_format);
         let mut app = Self {
             scenario,
             simulation: Simulation::new(7),
@@ -226,6 +297,8 @@ impl MoltkeApp {
             file_path: "scenario.json".to_owned(),
             error: None,
             next_sequence: 0,
+            gpu_target_format,
+            gpu_render_error: Arc::new(Mutex::new(None)),
         };
         app.reset_simulation();
         app
@@ -486,8 +559,43 @@ impl MoltkeApp {
             } else {
                 node.style.fill_rgba = [81, 115, 145, 255];
             }
+            if self.selected_node == Some(node.id) {
+                node.style.border_rgba = [255, 220, 90, 255];
+            }
         }
         Some(snapshot)
+    }
+
+    fn gpu_map_mesh(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        snapshot: &MapRenderSnapshot,
+    ) -> Option<MapMesh> {
+        self.gpu_target_format?;
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        let viewport = [
+            (rect.width() * pixels_per_point)
+                .round()
+                .clamp(1.0, u32::MAX as f32) as u32,
+            (rect.height() * pixels_per_point)
+                .round()
+                .clamp(1.0, u32::MAX as f32) as u32,
+        ];
+        let settings = RenderSettings {
+            node_radius_px: 8.0,
+            border_width_px: 2.0,
+            ..RenderSettings::default()
+        };
+        match build_map_mesh(snapshot, viewport, settings) {
+            Ok(mesh) => Some(mesh),
+            Err(error) => {
+                self.error = Some(format!(
+                    "Kartennetz konnte nicht gerendert werden: {error:?}"
+                ));
+                None
+            }
+        }
     }
 
     fn map_panel(&mut self, ui: &mut egui::Ui) {
@@ -518,19 +626,54 @@ impl MoltkeApp {
             self.error = Some("Kartendarstellung konnte nicht erstellt werden.".to_owned());
             return;
         };
-        let positions: BTreeMap<_, _> = snapshot
-            .nodes
-            .iter()
-            .map(|node| (node.id, canvas_position(node.position, node.id.0, rect)))
-            .collect();
-        for edge in &snapshot.edges {
-            if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
-                ui.painter().line_segment(
-                    [*from, *to],
-                    Stroke::new(2.0_f32, Color32::from_rgb(120, 139, 158)),
-                );
+        let gpu_mesh = self.gpu_map_mesh(ui, rect, &snapshot);
+        let positions: BTreeMap<_, _> = if let Some(mesh) = &gpu_mesh {
+            mesh.node_positions()
+                .iter()
+                .map(|(id, ndc)| {
+                    (
+                        *id,
+                        Pos2::new(
+                            rect.center().x + ndc[0] * rect.width() * 0.5,
+                            rect.center().y - ndc[1] * rect.height() * 0.5,
+                        ),
+                    )
+                })
+                .collect()
+        } else {
+            snapshot
+                .nodes
+                .iter()
+                .map(|node| (node.id, canvas_position(node.position, node.id.0, rect)))
+                .collect()
+        };
+        let gpu_drawn = if let (Some(mesh), Some(target_format)) =
+            (gpu_mesh, self.gpu_target_format)
+        {
+            ui.painter().add(egui::Shape::Callback(
+                eframe::egui_wgpu::Callback::new_paint_callback(
+                    rect,
+                    WgpuMapCallback {
+                        mesh,
+                        target_format,
+                        error_sink: Arc::clone(&self.gpu_render_error),
+                        prepared: AtomicBool::new(false),
+                    },
+                ),
+            ));
+            true
+        } else {
+            for edge in &snapshot.edges {
+                if let (Some(from), Some(to)) = (positions.get(&edge.from), positions.get(&edge.to))
+                {
+                    ui.painter().line_segment(
+                        [*from, *to],
+                        Stroke::new(2.0_f32, Color32::from_rgb(120, 139, 158)),
+                    );
+                }
             }
-        }
+            false
+        };
         for node in &snapshot.nodes {
             let Some(position) = positions.get(&node.id) else {
                 continue;
@@ -542,19 +685,21 @@ impl MoltkeApp {
                 node.style.fill_rgba[2],
                 node.style.fill_rgba[3],
             );
-            ui.painter().circle_filled(*position, 18.0, color);
-            ui.painter().circle_stroke(
-                *position,
-                if selected { 20.0 } else { 18.0 },
-                Stroke::new(
-                    if selected { 3.0_f32 } else { 1.5_f32 },
-                    if selected {
-                        Color32::YELLOW
-                    } else {
-                        Color32::WHITE
-                    },
-                ),
-            );
+            if !gpu_drawn {
+                ui.painter().circle_filled(*position, 18.0, color);
+                ui.painter().circle_stroke(
+                    *position,
+                    if selected { 20.0 } else { 18.0 },
+                    Stroke::new(
+                        if selected { 3.0_f32 } else { 1.5_f32 },
+                        if selected {
+                            Color32::YELLOW
+                        } else {
+                            Color32::WHITE
+                        },
+                    ),
+                );
+            }
             ui.painter().text(
                 *position + Vec2::new(0.0, 27.0),
                 egui::Align2::CENTER_TOP,
@@ -853,6 +998,11 @@ impl MoltkeApp {
 
 impl eframe::App for MoltkeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Ok(mut gpu_error) = self.gpu_render_error.lock()
+            && let Some(message) = gpu_error.take()
+        {
+            self.error = Some(message);
+        }
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.last_frame);
         self.last_frame = now;

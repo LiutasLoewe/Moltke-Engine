@@ -182,6 +182,7 @@ impl NodeInstance {
 pub struct MapMesh {
     vertices: Vec<RenderVertex>,
     nodes: Vec<NodeInstance>,
+    node_positions: BTreeMap<NodeId, [f32; 2]>,
     node_count: usize,
     edge_count: usize,
     background_rgba: [u8; 4],
@@ -202,6 +203,12 @@ impl MapMesh {
 
     pub fn node_instance_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// Returns fitted normalized device coordinates by node ID. A host can
+    /// use these same positions for hit testing and labels around the GPU map.
+    pub fn node_positions(&self) -> &BTreeMap<NodeId, [f32; 2]> {
+        &self.node_positions
     }
 }
 
@@ -286,6 +293,7 @@ pub fn build_map_mesh(
     Ok(MapMesh {
         vertices,
         nodes,
+        node_positions: positions,
         node_count: snapshot.nodes.len(),
         edge_count: snapshot.edges.len(),
         background_rgba: settings.background_rgba,
@@ -469,7 +477,7 @@ impl GpuMapRenderer {
                 module: &shader,
                 entry_point: Some("vs_edge_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(RenderVertex::layout())],
+                buffers: &[RenderVertex::layout()],
             },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
@@ -484,7 +492,7 @@ impl GpuMapRenderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview_mask: None,
+            multiview: None,
             cache: None,
         });
         let node_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -494,7 +502,7 @@ impl GpuMapRenderer {
                 module: &shader,
                 entry_point: Some("vs_node_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(NodeInstance::layout())],
+                buffers: &[NodeInstance::layout()],
             },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
@@ -509,7 +517,7 @@ impl GpuMapRenderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview_mask: None,
+            multiview: None,
             cache: None,
         });
         Self {
@@ -527,22 +535,18 @@ impl GpuMapRenderer {
         self.format
     }
 
-    /// Encodes one map pass. The caller owns surface acquisition, submission,
-    /// and presentation, so this renderer can run in a window or offscreen host.
-    /// Edge storage and one compact instance record per node are reused between
-    /// frames. Encode one map per queue submission for predictable write order.
-    pub fn render(
+    /// Uploads a prepared map mesh into reusable GPU buffers. Hosts with a
+    /// custom render pass can call this during their preparation stage and
+    /// then use [`Self::paint`] inside that pass.
+    pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
         mesh: &MapMesh,
     ) -> Result<(), RendererError> {
-        let vertex_count =
-            u32::try_from(mesh.vertices.len()).map_err(|_| RendererError::MeshTooLarge)?;
-        let node_count =
-            u32::try_from(mesh.nodes.len()).map_err(|_| RendererError::MeshTooLarge)?;
+        if u32::try_from(mesh.vertices.len()).is_err() || u32::try_from(mesh.nodes.len()).is_err() {
+            return Err(RendererError::MeshTooLarge);
+        }
         update_reused_buffer(
             device,
             queue,
@@ -559,6 +563,54 @@ impl GpuMapRenderer {
             bytemuck::cast_slice(&mesh.nodes),
             "moltke-map-nodes",
         )?;
+        Ok(())
+    }
+
+    /// Draws a prepared mesh without starting or clearing a render pass. This
+    /// lets an egui/wgpu host compose the map with interface elements.
+    pub fn paint(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        mesh: &MapMesh,
+    ) -> Result<(), RendererError> {
+        let vertex_count =
+            u32::try_from(mesh.vertices.len()).map_err(|_| RendererError::MeshTooLarge)?;
+        let node_count =
+            u32::try_from(mesh.nodes.len()).map_err(|_| RendererError::MeshTooLarge)?;
+        if vertex_count > 0 {
+            pass.set_pipeline(&self.edge_pipeline);
+            let buffer = self
+                .edge_buffer
+                .as_ref()
+                .ok_or(RendererError::MeshTooLarge)?;
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..vertex_count, 0..1);
+        }
+        if node_count > 0 {
+            pass.set_pipeline(&self.node_pipeline);
+            let buffer = self
+                .node_buffer
+                .as_ref()
+                .ok_or(RendererError::MeshTooLarge)?;
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, 0..node_count);
+        }
+        Ok(())
+    }
+
+    /// Encodes one map pass. The caller owns surface acquisition, submission,
+    /// and presentation, so this renderer can run in a window or offscreen host.
+    /// Edge storage and one compact instance record per node are reused between
+    /// frames. Encode one map per queue submission for predictable write order.
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        mesh: &MapMesh,
+    ) -> Result<(), RendererError> {
+        self.prepare(device, queue, mesh)?;
         let clear = mesh
             .background_rgba
             .map(|channel| f64::from(channel) / 255.0);
@@ -582,26 +634,8 @@ impl GpuMapRenderer {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-            multiview_mask: None,
         });
-        if vertex_count > 0 {
-            pass.set_pipeline(&self.edge_pipeline);
-            let buffer = self
-                .edge_buffer
-                .as_ref()
-                .ok_or(RendererError::MeshTooLarge)?;
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..vertex_count, 0..1);
-        }
-        if node_count > 0 {
-            pass.set_pipeline(&self.node_pipeline);
-            let buffer = self
-                .node_buffer
-                .as_ref()
-                .ok_or(RendererError::MeshTooLarge)?;
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..6, 0..node_count);
-        }
+        self.paint(&mut pass, mesh)?;
         drop(pass);
         Ok(())
     }
