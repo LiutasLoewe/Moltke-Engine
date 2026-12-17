@@ -31,7 +31,7 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         raise SystemExit("version must contain only letters, digits, dots, underscores, and hyphens")
 
-    required_paths = ("README.md", "LICENSE", "docs", "examples")
+    required_paths = ("README.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "docs", "examples")
     for relative_path in required_paths:
         if not (root / relative_path).exists():
             raise SystemExit(f"required release content is missing: {relative_path}")

@@ -38,7 +38,9 @@
 
 **Implemented:** save compatibility tests for formats 3–5, upgrade-on-write coverage, replay JSON round-trip/checkpoint and unsupported-version checks, and campaign save round-trip/version validation.
 
-**Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, signed/notarized binaries and OS-native installer formats, dependency/license inventory, and public modder/developer documentation.
+**Implemented:** a reproducible third-party Cargo license inventory, checked in CI and included in desktop release bundles.
+
+**Still required:** 8 GB device qualification with a 5 GB engine-process ceiling, sustained 10 full ticks/s on the documented 8-core Windows reference PC, signed/notarized binaries and OS-native installer formats, and public modder/developer documentation.
 
 Online multiplayer follows 1.0. Replays and state hashes are available as foundations; cross-machine lockstep support is not claimed.
 

@@ -47,6 +47,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Verify third-party license inventory
+        run: python scripts/generate_third_party_licenses.py --check
 
   build:
     name: Build ${{ matrix.platform }}

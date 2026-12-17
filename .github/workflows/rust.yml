@@ -20,6 +20,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -34,6 +38,8 @@ jobs:
           rustup component add clippy rustfmt --toolchain stable
       - name: Compile workspace
         run: cargo check --workspace --all-targets
+      - name: Verify third-party license inventory
+        run: python scripts/generate_third_party_licenses.py --check
       - name: Run workspace tests
         run: cargo test --workspace --all-targets
       - name: Check formatting
