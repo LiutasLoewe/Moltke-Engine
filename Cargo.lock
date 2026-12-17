@@ -1445,6 +1445,7 @@ dependencies = [
  "moltke-content",
  "moltke-core",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -12,7 +12,9 @@
 
 **Implemented:** TOML parsing, game/mod manifests, deterministic transitive mod ordering, layered virtual files with override diagnostics, localization fallback, Lua 5.4 isolated command chunks, serializable pending events, bounded triggers, named opt-in on-action hooks, once/cooldown behavior, event options, and command-based effect scheduling.
 
-**Still required:** decision definitions, richer schema diagnostics, coordinated live catalog reload, and comprehensive command validation against a loaded game definition. The VFS supports atomic package-layer replacement and exposes a deterministic non-cryptographic fingerprint of the effective content tree for compatibility checks.
+**Implemented addition:** player-invoked decisions have TOML definitions, validated triggers and ordered effects, once/cooldown history, deterministic next-tick command scheduling, and serializable per-player usage history.
+
+**Still required:** richer schema diagnostics, coordinated live catalog reload, campaign-save integration for decision history, and comprehensive command validation against a loaded game definition. The VFS supports atomic package-layer replacement and exposes a deterministic non-cryptographic fingerprint of the effective content tree for compatibility checks.
 
 ## Milestone 3 — Maps, gameplay, and AI
 

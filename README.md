@@ -13,7 +13,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - RGB province-map and grayscale heightmap import, region adjacency construction, and seeded grid generation.
 - Generic fixed-point stats and source-attributed modifiers with expiry and derived-value caching.
 - Generic ordered entity storage with tags and typed component fields for integer, fixed-point, boolean, text, and entity-reference data.
-- Bounded trigger expressions, saved pending event choices, repeat/cooldown rules, and deterministic command-based event effects.
+- Bounded trigger expressions, saved pending event choices, data-defined decisions with once/cooldown history, and deterministic command-based effects.
 - Version 6 JSON simulation saves with migration from versions 3 through 5.
 - TOML package manifests, stable dependency resolution, a layered virtual filesystem, override diagnostics, and localization fallback.
 - A deterministic TOML system schedule, validated Rust runtime handlers, and a content fingerprint covering effective mounted paths, sources, and bytes.
@@ -28,7 +28,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - `moltke-core`: authoritative state, ticks, commands, graph, modifiers, events, saves, and replays.
 - `moltke-content`: TOML parsing, package resolution, virtual files, and localization.
 - `moltke-modding`: Lua 5.4 sandbox and typed command bridge.
-- `moltke-events`: event catalog, trigger evaluation, choices, and effect scheduling.
+- `moltke-events`: event and decision catalogs, trigger evaluation, player choices, cooldown history, and effect scheduling.
 - `moltke-map`: RGB/heightmap import and procedural grid generation.
 - `moltke-gameplay`: optional diplomacy, generic territory ownership, economy, population, military movement, and campaign saves.
 - `Campaign::advance_tick`: deterministic orchestration across events, the core tick, and gameplay modules.

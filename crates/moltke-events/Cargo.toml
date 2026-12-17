@@ -10,3 +10,6 @@ description = "Deterministic event, trigger, and player-decision runtime for Mol
 moltke-content = { path = "../moltke-content" }
 moltke-core = { path = "../moltke-core" }
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

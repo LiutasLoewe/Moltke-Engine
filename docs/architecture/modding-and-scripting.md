@@ -90,6 +90,22 @@ engine. Hook-bound event definitions are excluded from regular tick checks.
 
 Event effects are queued in option order and share the same target tick. Failures appear in command outcomes; scripts cannot mutate the world directly.
 
+## Decisions
+
+Decisions are player-invoked actions with a trigger, a recipient, and an ordered effect list. `DecisionCatalog::from_toml` loads them from a `[[decisions]]` file. `DecisionEngine::is_available` checks the trigger, player, once-only use, and cooldown; `DecisionEngine::execute` queues all effects for the next tick as one command batch.
+
+```toml
+[[decisions]]
+id = "grant_city_charter"
+recipient = 1
+localization_key = "decision.grant_city_charter"
+trigger = { op = "stat_compare", args = { entity = 1, stat = "stability", comparison = "greater_or_equal", value = 5000 } }
+once = true
+effects = [{ SetCountryStability = { country_id = 1, stability_bp = 6500 } }]
+```
+
+`DecisionHistory` stores per-player use ticks and supports serde serialization. Hosts should save it alongside their campaign state; it is separate from the core event runtime because decisions are owned by the game layer.
+
 ## Safety and determinism
 
 - Lua uses `mlua` with Lua 5.4, a memory cap, an instruction budget, and no implicit `math.random`/`math.randomseed`.
