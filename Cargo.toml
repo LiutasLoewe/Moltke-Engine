@@ -28,4 +28,4 @@ toml = "1.2"
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
 bytemuck = { version = "1", features = ["derive"] }
-wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
