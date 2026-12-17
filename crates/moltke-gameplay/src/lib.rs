@@ -1556,6 +1556,7 @@ mod tests {
                 id: event_id,
                 recipient: PlayerId(1),
                 trigger: TriggerExpr::Always,
+                on_action: None,
                 once: true,
                 cooldown_ticks: None,
                 mean_time_to_happen_ticks: None,

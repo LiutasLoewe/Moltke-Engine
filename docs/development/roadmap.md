@@ -10,9 +10,9 @@
 
 ## Milestone 2 — Content and event runtime
 
-**Implemented:** TOML parsing, game/mod manifests, deterministic transitive mod ordering, layered virtual files with override diagnostics, localization fallback, Lua 5.4 isolated command chunks, serializable pending events, bounded triggers, once/cooldown behavior, event options, and command-based effect scheduling.
+**Implemented:** TOML parsing, game/mod manifests, deterministic transitive mod ordering, layered virtual files with override diagnostics, localization fallback, Lua 5.4 isolated command chunks, serializable pending events, bounded triggers, named opt-in on-action hooks, once/cooldown behavior, event options, and command-based effect scheduling.
 
-**Still required:** on-actions, decision and mission/research systems, richer schema diagnostics, hot reload, and comprehensive command validation against a loaded game definition. The VFS now exposes a deterministic non-cryptographic fingerprint of the effective content tree for compatibility checks.
+**Still required:** decision definitions, richer schema diagnostics, hot reload, and comprehensive command validation against a loaded game definition. The VFS now exposes a deterministic non-cryptographic fingerprint of the effective content tree for compatibility checks.
 
 ## Milestone 3 — Maps, gameplay, and AI
 

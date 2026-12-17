@@ -28,6 +28,10 @@ pub struct EventDefinition {
     pub id: EventId,
     pub recipient: PlayerId,
     pub trigger: TriggerExpr,
+    /// Optional named hook. Hook-bound events are considered only when the
+    /// host explicitly dispatches this action.
+    #[serde(default)]
+    pub on_action: Option<String>,
     #[serde(default = "default_once")]
     pub once: bool,
     #[serde(default)]
@@ -49,6 +53,13 @@ impl EventDefinition {
         self.trigger
             .validate()
             .map_err(EventCatalogError::Trigger)?;
+        if self
+            .on_action
+            .as_deref()
+            .is_some_and(|action| !valid_action_id(action))
+        {
+            return Err(EventCatalogError::InvalidOnAction(self.id.clone()));
+        }
         if self.options.is_empty() {
             return Err(EventCatalogError::NoOptions(self.id.clone()));
         }
@@ -78,6 +89,15 @@ impl EventDefinition {
 }
 
 fn valid_option_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 96
+        && value.as_bytes()[0].is_ascii_lowercase()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
+        })
+}
+
+fn valid_action_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 96
         && value.as_bytes()[0].is_ascii_lowercase()
@@ -139,6 +159,29 @@ impl EventEngine {
         simulation: &mut Simulation,
         catalog: &EventCatalog,
     ) -> Result<Vec<QueuedCommand>, EventEngineError> {
+        self.evaluate_matching(simulation, catalog, None)
+    }
+
+    /// Dispatches a named deterministic hook. Hosts choose when hooks fire,
+    /// such as after a yearly phase or a province transfer.
+    pub fn dispatch_on_action(
+        &self,
+        simulation: &mut Simulation,
+        catalog: &EventCatalog,
+        action: &str,
+    ) -> Result<Vec<QueuedCommand>, EventEngineError> {
+        if !valid_action_id(action) {
+            return Err(EventEngineError::InvalidOnAction(action.to_owned()));
+        }
+        self.evaluate_matching(simulation, catalog, Some(action))
+    }
+
+    fn evaluate_matching(
+        &self,
+        simulation: &mut Simulation,
+        catalog: &EventCatalog,
+        on_action: Option<&str>,
+    ) -> Result<Vec<QueuedCommand>, EventEngineError> {
         let now = simulation.state().tick();
         let target_tick = Tick(now.0.checked_add(1).ok_or(EventEngineError::TickOverflow)?);
         // Player zero is reserved for deterministic engine-generated commands.
@@ -165,6 +208,9 @@ impl EventEngine {
         let mut next_sequence = 0_u64;
         let mut commands = Vec::new();
         for definition in catalog.definitions.values() {
+            if definition.on_action.as_deref() != on_action {
+                continue;
+            }
             if already_queued.contains(&definition.id) {
                 continue;
             }
@@ -312,6 +358,7 @@ pub enum EventCatalogError {
         option_id: String,
     },
     EmptyLocalizationKey(EventId),
+    InvalidOnAction(EventId),
 }
 
 #[derive(Debug)]
@@ -338,6 +385,7 @@ pub enum EventEngineError {
     ChoiceAlreadySubmitted(EventInstanceId),
     TickOverflow,
     SequenceOverflow,
+    InvalidOnAction(String),
 }
 
 impl fmt::Display for EventCatalogError {
@@ -398,6 +446,9 @@ impl fmt::Display for EventEngineError {
             Self::SequenceOverflow => {
                 formatter.write_str("command sequence overflow while queuing event effects")
             }
+            Self::InvalidOnAction(action) => {
+                write!(formatter, "invalid on-action identifier: {action:?}")
+            }
         }
     }
 }
@@ -413,6 +464,7 @@ mod tests {
             id: EventId::new("test_event").expect("valid event id"),
             recipient: PlayerId(1),
             trigger: TriggerExpr::Always,
+            on_action: None,
             once: true,
             cooldown_ticks: None,
             mean_time_to_happen_ticks: Some(mean_time_to_happen_ticks),
@@ -442,6 +494,56 @@ mod tests {
         assert!(matches!(
             catalog.insert(event_with_mtth(0)),
             Err(EventCatalogError::InvalidMeanTimeToHappen(_))
+        ));
+    }
+
+    #[test]
+    fn on_action_events_fire_only_when_the_named_hook_is_dispatched() {
+        let catalog = EventCatalog::from_toml(
+            "events.toml",
+            r#"
+                [[events]]
+                id = "yearly_event"
+                recipient = 1
+                on_action = "calendar.yearly"
+                trigger = { op = "always" }
+
+                [[events.options]]
+                id = "accept"
+                localization_key = "event.yearly.accept"
+            "#,
+        )
+        .expect("valid event file");
+
+        let mut simulation = Simulation::new(31);
+        assert!(
+            EventEngine
+                .evaluate(&mut simulation, &catalog)
+                .expect("regular evaluation")
+                .is_empty()
+        );
+        assert!(
+            EventEngine
+                .dispatch_on_action(&mut simulation, &catalog, "calendar.monthly")
+                .expect("unmatched hook")
+                .is_empty()
+        );
+        assert_eq!(
+            EventEngine
+                .dispatch_on_action(&mut simulation, &catalog, "calendar.yearly")
+                .expect("matching hook")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalid_on_action_identifiers_are_rejected() {
+        let mut definition = event_with_mtth(1);
+        definition.on_action = Some("Calendar.Yearly".to_owned());
+        assert!(matches!(
+            EventCatalog::default().insert(definition),
+            Err(EventCatalogError::InvalidOnAction(_))
         ));
     }
 }

@@ -63,6 +63,24 @@ localization_key = "event.frontier_market.charter"
 effects = [{ SetCountryStability = { country_id = 1, stability_bp = 6500 } }]
 ```
 
+An event can also subscribe to a named hook instead of being checked during
+every regular tick evaluation:
+
+```toml
+[[events]]
+id = "border_incident"
+recipient = 1
+on_action = "province.transferred"
+once = true
+trigger = { op = "always" }
+```
+
+The host dispatches it at the point that matches its game rules with
+`EventEngine::dispatch_on_action(simulation, catalog, "province.transferred")`.
+Only definitions with that exact hook name are evaluated. Hook names are
+lowercase ASCII IDs; hooks are opt-in and are not emitted automatically by the
+engine. Hook-bound event definitions are excluded from regular tick checks.
+
 Event effects are queued in option order and share the same target tick. Failures appear in command outcomes; scripts cannot mutate the world directly.
 
 ## Safety and determinism
@@ -71,4 +89,4 @@ Event effects are queued in option order and share the same target tick. Failure
 - Simulation script chunks use isolated VMs; persistent Lua globals cannot leak across runs.
 - Filesystem, process, operating-system, network, debug, and native-module access are not part of the host API.
 - Host code must validate every command and must not expose mutable core references.
-- The current Lua snapshot is intentionally small. Mod-controlled AI, UI extensions, on-actions, hot reload, full content hashing, and multiplayer script compatibility are still unimplemented.
+- The current Lua snapshot is intentionally small. Mod-controlled AI, UI extensions, automatic game-specific hook emission, hot reload, and multiplayer script compatibility are still unimplemented.
