@@ -10,6 +10,13 @@ Localization is key-based. Later package values override earlier ones; resolutio
 
 The mounted virtual filesystem exposes a deterministic content fingerprint over effective normalized paths, winning source IDs, and file bytes. This is suitable for replay/content compatibility checks, not for verifying publisher identity or malicious changes.
 
+During development, `VirtualFileSystem::replace_mount` and
+`replace_mount_directory` atomically replace a package layer while preserving
+its load precedence. Removed override files reveal the lower layer again;
+invalid replacements leave the old mount intact. The host must rebuild and
+validate parsed catalogs before switching a running game to them, so this is a
+safe VFS reload primitive rather than automatic full-game hot reload.
+
 ## Deterministic system schedules
 
 `SystemRegistry` loads `systems.toml`, validates system identifiers and dependencies, and resolves a stable order across the fixed `input`, `events`, `commands`, `gameplay`, and `cleanup` phases. Dependencies within one phase are topologically sorted with system IDs as tie-breakers; cross-phase dependencies may only point forward. Explicit enablement replaces the file's defaults. The registry defines order only; the host still binds registered IDs to trusted Rust system implementations. See `examples/game/systems.toml`.

@@ -351,6 +351,12 @@ pub struct OverrideNotice {
     pub replacement_source: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct MountedPackage {
+    source_id: String,
+    files: Vec<ContentFile>,
+}
+
 /// Deterministic, non-cryptographic fingerprint for content compatibility
 /// checks. It detects differing mounted content; it is not an authenticity
 /// or tamper-resistance mechanism.
@@ -368,6 +374,7 @@ impl fmt::Display for ContentFingerprint {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VirtualFileSystem {
+    layers: Vec<MountedPackage>,
     files: BTreeMap<String, MountedFile>,
     overrides: Vec<OverrideNotice>,
 }
@@ -378,36 +385,52 @@ impl VirtualFileSystem {
         source_id: impl Into<String>,
         files: impl IntoIterator<Item = ContentFile>,
     ) -> Result<(), ContentError> {
-        let source_id = source_id.into();
-        validate_id(&source_id)?;
-        let mut prepared = BTreeMap::new();
-        for file in files {
-            let (key, path) = normalize_content_path(&file.path)?;
-            if prepared
-                .insert(
-                    key,
-                    MountedFile {
-                        path,
-                        source_id: source_id.clone(),
-                        bytes: file.bytes,
-                    },
-                )
-                .is_some()
-            {
-                return Err(ContentError::DuplicatePathInPackage(file.path));
-            }
+        let package = prepare_package(source_id.into(), files)?;
+        if self
+            .layers
+            .iter()
+            .any(|layer| layer.source_id == package.source_id)
+        {
+            return Err(ContentError::DuplicateMountedSource(package.source_id));
         }
-
-        for (key, file) in prepared {
-            let path = file.path.clone();
-            if let Some(previous) = self.files.insert(key, file) {
+        for source_file in &package.files {
+            let (key, path) = normalize_content_path(&source_file.path)
+                .expect("package paths were validated before insertion");
+            let mounted = MountedFile {
+                path: path.clone(),
+                source_id: package.source_id.clone(),
+                bytes: source_file.bytes.clone(),
+            };
+            if let Some(previous) = self.files.insert(key, mounted) {
                 self.overrides.push(OverrideNotice {
                     path,
                     previous_source: previous.source_id,
-                    replacement_source: source_id.clone(),
+                    replacement_source: package.source_id.clone(),
                 });
             }
         }
+        self.layers.push(package);
+        Ok(())
+    }
+
+    /// Atomically replaces an already mounted package while preserving its
+    /// precedence relative to the other layers. Invalid replacement content
+    /// leaves the current effective files and fingerprint unchanged.
+    pub fn replace_mount(
+        &mut self,
+        source_id: impl Into<String>,
+        files: impl IntoIterator<Item = ContentFile>,
+    ) -> Result<(), ContentError> {
+        let package = prepare_package(source_id.into(), files)?;
+        let Some(index) = self
+            .layers
+            .iter()
+            .position(|layer| layer.source_id == package.source_id)
+        else {
+            return Err(ContentError::UnknownMountedSource(package.source_id));
+        };
+        self.layers[index] = package;
+        self.rebuild();
         Ok(())
     }
 
@@ -418,6 +441,41 @@ impl VirtualFileSystem {
     ) -> Result<(), ContentError> {
         let files = read_content_directory(root.as_ref())?;
         self.mount(source_id, files)
+    }
+
+    /// Reads and validates a package directory, then atomically swaps its
+    /// mounted layer. This is the filesystem half of development hot reload;
+    /// callers must still rebuild and validate any parsed game catalogs.
+    pub fn replace_mount_directory(
+        &mut self,
+        source_id: impl Into<String>,
+        root: impl AsRef<Path>,
+    ) -> Result<(), ContentError> {
+        let files = read_content_directory(root.as_ref())?;
+        self.replace_mount(source_id, files)
+    }
+
+    fn rebuild(&mut self) {
+        self.files.clear();
+        self.overrides.clear();
+        for layer in &self.layers {
+            for source_file in &layer.files {
+                let (key, path) = normalize_content_path(&source_file.path)
+                    .expect("mounted package paths were validated before insertion");
+                let mounted = MountedFile {
+                    path: path.clone(),
+                    source_id: layer.source_id.clone(),
+                    bytes: source_file.bytes.clone(),
+                };
+                if let Some(previous) = self.files.insert(key, mounted) {
+                    self.overrides.push(OverrideNotice {
+                        path,
+                        previous_source: previous.source_id,
+                        replacement_source: layer.source_id.clone(),
+                    });
+                }
+            }
+        }
     }
 
     pub fn get(&self, path: &str) -> Option<&MountedFile> {
@@ -462,6 +520,36 @@ impl VirtualFileSystem {
         }
         ContentFingerprint(lanes)
     }
+}
+
+fn prepare_package(
+    source_id: String,
+    files: impl IntoIterator<Item = ContentFile>,
+) -> Result<MountedPackage, ContentError> {
+    validate_id(&source_id)?;
+    let mut normalized = BTreeSet::new();
+    let mut prepared = Vec::new();
+    for file in files {
+        let (key, _) = normalize_content_path(&file.path)?;
+        if !normalized.insert(key) {
+            return Err(ContentError::DuplicatePathInPackage(file.path));
+        }
+        prepared.push(file);
+    }
+    prepared.sort_by(|left, right| {
+        normalize_content_path(&left.path)
+            .expect("paths were normalized above")
+            .0
+            .cmp(
+                &normalize_content_path(&right.path)
+                    .expect("paths were normalized above")
+                    .0,
+            )
+    });
+    Ok(MountedPackage {
+        source_id,
+        files: prepared,
+    })
 }
 
 fn update_fingerprint(lanes: &mut [u64; 4], bytes: &[u8], prime: u64) {
@@ -700,6 +788,8 @@ pub enum ContentError {
     TooManyPackages(usize),
     InvalidContentPath(String),
     DuplicatePathInPackage(String),
+    DuplicateMountedSource(String),
+    UnknownMountedSource(String),
     InvalidUtf8(String),
     EmptyLocalizationKey,
     SymbolicLink(PathBuf),
@@ -778,6 +868,12 @@ impl fmt::Display for ContentError {
             Self::InvalidContentPath(path) => write!(formatter, "invalid content path: {path:?}"),
             Self::DuplicatePathInPackage(path) => {
                 write!(formatter, "package contains duplicate path: {path:?}")
+            }
+            Self::DuplicateMountedSource(source) => {
+                write!(formatter, "content source {source:?} is already mounted")
+            }
+            Self::UnknownMountedSource(source) => {
+                write!(formatter, "content source {source:?} is not mounted")
             }
             Self::InvalidUtf8(path) => write!(formatter, "content file is not UTF-8: {path}"),
             Self::EmptyLocalizationKey => {
@@ -916,5 +1012,103 @@ mod tests {
             )
             .expect("mount changed content");
         assert_ne!(original, changed.fingerprint());
+    }
+
+    #[test]
+    fn replacing_a_mount_preserves_layer_order_and_reveals_base_files() {
+        let mut vfs = VirtualFileSystem::default();
+        vfs.mount(
+            "base.game",
+            [ContentFile {
+                path: "rules/world.toml".to_owned(),
+                bytes: b"seed = 1".to_vec(),
+            }],
+        )
+        .expect("mount base");
+        vfs.mount(
+            "example.mod",
+            [
+                ContentFile {
+                    path: "rules/world.toml".to_owned(),
+                    bytes: b"seed = 2".to_vec(),
+                },
+                ContentFile {
+                    path: "events/custom.toml".to_owned(),
+                    bytes: b"enabled = true".to_vec(),
+                },
+            ],
+        )
+        .expect("mount mod");
+        let before_reload = vfs.fingerprint();
+        assert_eq!(
+            vfs.get("rules/world.toml").unwrap().source_id,
+            "example.mod"
+        );
+        assert_eq!(vfs.overrides().len(), 1);
+
+        vfs.replace_mount(
+            "example.mod",
+            [ContentFile {
+                path: "events/custom.toml".to_owned(),
+                bytes: b"enabled = false".to_vec(),
+            }],
+        )
+        .expect("replace mod files");
+
+        assert_ne!(vfs.fingerprint(), before_reload);
+        assert_eq!(vfs.get("rules/world.toml").unwrap().source_id, "base.game");
+        assert_eq!(vfs.read_text("rules/world.toml").unwrap(), Some("seed = 1"));
+        assert_eq!(
+            vfs.read_text("events/custom.toml").unwrap(),
+            Some("enabled = false")
+        );
+        assert!(vfs.overrides().is_empty());
+    }
+
+    #[test]
+    fn failed_mount_replacement_keeps_the_previous_vfs_intact() {
+        let mut vfs = VirtualFileSystem::default();
+        vfs.mount(
+            "base.game",
+            [ContentFile {
+                path: "rules/world.toml".to_owned(),
+                bytes: b"seed = 1".to_vec(),
+            }],
+        )
+        .expect("mount base");
+        vfs.mount(
+            "example.mod",
+            [ContentFile {
+                path: "rules/world.toml".to_owned(),
+                bytes: b"seed = 2".to_vec(),
+            }],
+        )
+        .expect("mount mod");
+        let original = vfs.clone();
+
+        let duplicate_path = vfs.replace_mount(
+            "example.mod",
+            [
+                ContentFile {
+                    path: "rules/world.toml".to_owned(),
+                    bytes: b"seed = 3".to_vec(),
+                },
+                ContentFile {
+                    path: "RULES/world.toml".to_owned(),
+                    bytes: b"seed = 4".to_vec(),
+                },
+            ],
+        );
+        assert!(matches!(
+            duplicate_path,
+            Err(ContentError::DuplicatePathInPackage(_))
+        ));
+        assert_eq!(vfs, original);
+
+        assert!(matches!(
+            vfs.replace_mount("missing.mod", []),
+            Err(ContentError::UnknownMountedSource(_))
+        ));
+        assert_eq!(vfs, original);
     }
 }
