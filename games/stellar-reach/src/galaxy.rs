@@ -1278,8 +1278,8 @@ mod tests {
 
     #[test]
     fn spiral_galaxy_places_a_sparse_connector_band_outside_the_core() {
-        let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
-            .expect("spiral galaxy");
+        let galaxy =
+            Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3).expect("spiral galaxy");
         let positions = positions(&galaxy);
         let connector_radius = galaxy.radius() as f64 * 0.16;
         let connector_tolerance = galaxy.radius() as f64 * 0.045;
@@ -1333,7 +1333,10 @@ mod tests {
             "a generated route should not jump across a huge empty part of the galaxy; longest lane was {longest_lane}"
         );
         assert_eq!(highway_edges % 2, 0, "highways are bidirectional");
-        assert!(highway_edges > 0, "the global backbone needs a few strategic highways");
+        assert!(
+            highway_edges > 0,
+            "the global backbone needs a few strategic highways"
+        );
         assert!(
             highway_edges < all_edges / 4,
             "highways should remain a sparse subset of all hyperlanes"
