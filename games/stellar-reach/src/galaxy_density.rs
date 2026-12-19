@@ -53,10 +53,13 @@ impl GalaxyDensityProfile {
         match shape {
             GalaxyShape::Elliptical => {
                 components.push(GalaxyComponent::Disk {
-                    strength: 0.78, scale: radius * 0.90, cutoff: radius,
+                    strength: 0.78,
+                    scale: radius * 0.90,
+                    cutoff: radius,
                 });
                 components.push(GalaxyComponent::Bulge {
-                    strength: 0.28, scale: radius * 0.22,
+                    strength: 0.28,
+                    scale: radius * 0.22,
                 });
                 components.push(GalaxyComponent::Halo {
                     strength: 0.025, scale: radius * 0.30,
@@ -64,10 +67,13 @@ impl GalaxyDensityProfile {
             }
             GalaxyShape::Ring => {
                 components.push(GalaxyComponent::Ring {
-                    strength: 1.0, mean_radius: ring_radius, width: ring_width,
+                    strength: 1.0,
+                    mean_radius: ring_radius,
+                    width: ring_width,
                 });
                 components.push(GalaxyComponent::Halo {
-                    strength: 0.002, scale: radius * 0.22,
+                    strength: 0.002,
+                    scale: radius * 0.22,
                 });
             }
             GalaxyShape::Spiral2 | GalaxyShape::Spiral3
@@ -79,8 +85,16 @@ impl GalaxyDensityProfile {
             }
             GalaxyShape::BarredSpiral => {
                 add_spiral_components(
-                    &mut components, radius, arm_count, bar_angle, 1.05, arm_width,
-                    0.10, 0.11, 0.34, 1.05,
+                    &mut components,
+                    radius,
+                    arm_count,
+                    bar_angle,
+                    1.05,
+                    arm_width,
+                    0.10,
+                    0.11,
+                    0.34,
+                    1.05,
                 );
                 components.push(GalaxyComponent::Bar {
                     strength: 0.55,
@@ -91,40 +105,62 @@ impl GalaxyDensityProfile {
             }
             GalaxyShape::Starburst => {
                 add_spiral_components(
-                    &mut components, radius, arm_count, phase, arm_pitch, arm_width,
-                    0.07, 0.07, 0.52, 1.30,
+                    &mut components,
+                    radius,
+                    arm_count,
+                    phase,
+                    arm_pitch,
+                    arm_width,
+                    0.07,
+                    0.07,
+                    0.52,
+                    1.30,
                 );
             }
             GalaxyShape::Cartwheel => {
                 components.push(GalaxyComponent::Ring {
-                    strength: 0.82, mean_radius: ring_radius, width: ring_width * 1.1,
+                    strength: 0.82,
+                    mean_radius: ring_radius,
+                    width: ring_width * 1.1,
                 });
                 components.push(GalaxyComponent::Spokes {
-                    count: 4, strength: 0.78, phase, width: 0.105,
+                    count: 4,
+                    strength: 0.78,
+                    phase,
+                    width: 0.105,
                     radial_scale: radius * 0.72,
                     outer_radius: radius,
                 });
                 components.push(GalaxyComponent::Bulge {
-                    strength: 0.12, scale: radius * 0.17,
+                    strength: 0.12,
+                    scale: radius * 0.17,
                 });
                 components.push(GalaxyComponent::Halo {
-                    strength: 0.012, scale: radius * 0.28,
+                    strength: 0.012,
+                    scale: radius * 0.28,
                 });
             }
             GalaxyShape::Spoked => {
                 components.push(GalaxyComponent::Disk {
-                    strength: 0.12, scale: radius * 0.72, cutoff: radius,
+                    strength: 0.12,
+                    scale: radius * 0.72,
+                    cutoff: radius,
                 });
                 components.push(GalaxyComponent::Spokes {
-                    count: 6, strength: 1.0, phase, width: arm_width,
+                    count: 6,
+                    strength: 1.0,
+                    phase,
+                    width: arm_width,
                     radial_scale: radius * 0.68,
                     outer_radius: radius,
                 });
                 components.push(GalaxyComponent::Bulge {
-                    strength: 0.22, scale: radius * 0.18,
+                    strength: 0.22,
+                    scale: radius * 0.18,
                 });
                 components.push(GalaxyComponent::Halo {
-                    strength: 0.012, scale: radius * 0.30,
+                    strength: 0.012,
+                    scale: radius * 0.30,
                 });
             }
         }
@@ -140,7 +176,11 @@ impl GalaxyDensityProfile {
             0
         };
 
-        Self { radius, geometry, ring_sampling_percent }
+        Self {
+            radius,
+            geometry,
+            ring_sampling_percent,
+        }
     }
 
     pub(crate) fn bounds(&self) -> GalaxyBounds {
@@ -183,7 +223,9 @@ impl GalaxyDensityProfile {
 
     #[cfg(test)]
     fn spiral_arm_angle_for_test(&self, radius: f64) -> f64 {
-        let (count, phase, pitch, end_radius) = self.geometry.spiral_parameters()
+        let (count, phase, pitch, end_radius) = self
+            .geometry
+            .spiral_parameters()
             .expect("spiral shape should have an arm component");
         let _ = count;
         phase + pitch * ((radius + end_radius * 0.055) / (end_radius * 0.22)).ln()
@@ -191,10 +233,11 @@ impl GalaxyDensityProfile {
 
     #[cfg(test)]
     fn ring_radius_for_test(&self) -> f64 {
-        self.geometry.ring_parameters()
-            .expect("ring shape should have a ring component").0
+        self.geometry
+            .ring_parameters()
+            .expect("ring shape should have a ring component")
+            .0
     }
-
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -306,9 +349,7 @@ mod tests {
         let ring_radius = density.ring_radius_for_test();
         let ring = density.density_for_test(ring_radius, 0.0);
         let inner = density.density_for_test(ring_radius * 0.55, 0.0);
-        let outer = density.density_for_test(
-            ring_radius + REFERENCE_GALAXY_RADIUS * 0.24, 0.0,
-        );
+        let outer = density.density_for_test(ring_radius + REFERENCE_GALAXY_RADIUS * 0.24, 0.0);
 
         assert!(
             ring > inner * 8.0,
