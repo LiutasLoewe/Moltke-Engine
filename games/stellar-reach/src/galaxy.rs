@@ -1277,9 +1277,9 @@ mod tests {
     }
 
     #[test]
-    fn clustered_hyperlanes_have_sparse_highways_between_constellations() {
+    fn hyperlanes_use_local_neighbors_with_a_sparse_global_backbone() {
         let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
-            .expect("clustered galaxy");
+            .expect("spiral galaxy");
         let highway_edges = galaxy
             .graph()
             .edges()
@@ -1287,16 +1287,33 @@ mod tests {
             .filter(|edge| edge.tags.contains("highway"))
             .count();
         let all_edges = galaxy.graph().edges().len();
+        let positions = positions(&galaxy);
+        let longest_lane = galaxy
+            .graph()
+            .edges()
+            .values()
+            .filter(|edge| edge.from < edge.to)
+            .map(|edge| {
+                let from = positions[(edge.from.0 - 1) as usize];
+                let to = positions[(edge.to.0 - 1) as usize];
+                integer_sqrt(distance_squared(from, to))
+            })
+            .max()
+            .unwrap_or(0);
 
+        assert!(
+            longest_lane < galaxy.radius() as u64 / 3,
+            "a generated route should not jump across a huge empty part of the galaxy; longest lane was {longest_lane}"
+        );
         assert_eq!(highway_edges % 2, 0, "highways are bidirectional");
-        assert!(highway_edges > 0, "constellations need connecting highways");
+        assert!(highway_edges > 0, "the global backbone needs a few strategic highways");
         assert!(
             highway_edges < all_edges / 4,
-            "highways should be a sparse subset of all hyperlanes"
+            "highways should remain a sparse subset of all hyperlanes"
         );
         assert!(
             all_edges > galaxy.systems().len() * 2,
-            "constellations should have a dense local network"
+            "nearest-neighbor links should form a dense local network"
         );
     }
 
