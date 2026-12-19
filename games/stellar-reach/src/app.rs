@@ -2,7 +2,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use moltke_core::NodeId;
+use moltke_core::{DeterministicRng, NodeId};
+
+use crate::galaxy_density::GalaxyDensityProfile;
 
 use crate::{
     EmpireState, Galaxy, GalaxyShape, GalaxySize, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT,
@@ -661,46 +663,20 @@ fn draw_galaxy_map(
     }
     let center = rect.center() + camera.offset;
 
-    // Elliptical translucent layers approximate the diffuse galactic disk and central glow.
-    let core_strength = match galaxy.shape() {
-        GalaxyShape::Ring | GalaxyShape::Cartwheel => 0.22,
-        GalaxyShape::Spoked => 0.42,
-        _ => 0.70,
-    };
-    for (layer, alpha) in [(1.0_f32, 7_u8), (0.78, 8), (0.56, 10), (0.34, 12)] {
-        let vertices = (0..72)
-            .map(|step| {
-                let angle = step as f32 * std::f32::consts::TAU / 72.0;
-                egui::pos2(
-                    center.x + (bounds_width * 0.5) * scale * layer * angle.cos(),
-                    center.y - (bounds_height * 0.5) * scale * layer * angle.sin(),
-                )
-            })
-            .collect::<Vec<_>>();
-        painter.add(egui::Shape::convex_polygon(
-            vertices,
-            egui::Color32::from_rgba_unmultiplied(
-                70,
-                62,
-                126,
-                ((alpha as f32) * core_strength) as u8,
-            ),
-            egui::Stroke::NONE,
-        ));
-    }
-    for layer in (1..=8).rev() {
-        let fraction = layer as f32 / 8.0;
-        painter.circle_filled(
-            center,
-            ((bounds_width.min(bounds_height) * 0.5) * scale * 0.12 * fraction).max(2.0),
-            egui::Color32::from_rgba_unmultiplied(
-                255,
-                177,
-                119,
-                (core_strength * (10.0 - layer as f32) * 2.4) as u8,
-            ),
-        );
-    }
+    // Recreate the exact seeded geometry parameters used by the generator so
+    // nebula arms, rings, and spokes align with the systems on the map.
+    let mut visual_rng = DeterministicRng::seeded(galaxy.seed());
+    let visual_profile =
+        GalaxyDensityProfile::new(&mut visual_rng, galaxy.shape(), galaxy.radius() as f64);
+    draw_galaxy_nebula(
+        &painter,
+        center,
+        scale,
+        bounds_width,
+        bounds_height,
+        galaxy,
+        &visual_profile,
+    );
 
     // The central exclusion zone remains visibly empty, as in a galactic bulge/core map.
     let core_radius = galaxy.core_exclusion_radius() as f32 * scale;
@@ -910,6 +886,229 @@ fn draw_galaxy_map(
     }
 
     interaction
+}
+
+fn draw_galaxy_nebula(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    bounds_width: f32,
+    bounds_height: f32,
+    galaxy: &Galaxy,
+    profile: &GalaxyDensityProfile,
+) {
+    match galaxy.shape() {
+        GalaxyShape::Elliptical => {
+            draw_elliptical_nebula(painter, center, scale, bounds_width, bounds_height);
+        }
+        GalaxyShape::Ring => {
+            draw_ring_nebula(painter, center, scale, profile);
+        }
+        GalaxyShape::Spiral2
+        | GalaxyShape::Spiral3
+        | GalaxyShape::Spiral4
+        | GalaxyShape::Spiral6
+        | GalaxyShape::Starburst => {
+            draw_spiral_nebula(painter, center, scale, galaxy, profile, false);
+        }
+        GalaxyShape::BarredSpiral => {
+            draw_spiral_nebula(painter, center, scale, galaxy, profile, true);
+        }
+        GalaxyShape::Cartwheel => {
+            draw_ring_nebula(painter, center, scale, profile);
+            draw_spoke_nebula(painter, center, scale, profile);
+            draw_nebula_core(painter, center, scale, galaxy.radius() as f32, 0.18);
+        }
+        GalaxyShape::Spoked => {
+            draw_spoke_nebula(painter, center, scale, profile);
+            draw_nebula_core(painter, center, scale, galaxy.radius() as f32, 0.20);
+        }
+    }
+}
+
+fn draw_elliptical_nebula(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    bounds_width: f32,
+    bounds_height: f32,
+) {
+    for (layer, alpha) in [(1.0_f32, 7_u8), (0.78, 8), (0.56, 10), (0.34, 12)] {
+        let vertices = (0..72)
+            .map(|step| {
+                let angle = step as f32 * std::f32::consts::TAU / 72.0;
+                egui::pos2(
+                    center.x + (bounds_width * 0.5) * scale * layer * angle.cos(),
+                    center.y - (bounds_height * 0.5) * scale * layer * angle.sin(),
+                )
+            })
+            .collect::<Vec<_>>();
+        painter.add(egui::Shape::convex_polygon(
+            vertices,
+            egui::Color32::from_rgba_unmultiplied(70, 62, 126, alpha),
+            egui::Stroke::NONE,
+        ));
+    }
+    draw_nebula_core(painter, center, scale, bounds_width.min(bounds_height), 0.70);
+}
+
+fn draw_nebula_core(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    galaxy_radius: f32,
+    strength: f32,
+) {
+    for layer in (1..=8).rev() {
+        let fraction = layer as f32 / 8.0;
+        painter.circle_filled(
+            center,
+            (galaxy_radius * scale * 0.12 * fraction).max(2.0),
+            egui::Color32::from_rgba_unmultiplied(
+                255,
+                177,
+                119,
+                (strength * (10.0 - layer as f32) * 2.4) as u8,
+            ),
+        );
+    }
+}
+
+fn draw_spiral_nebula(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    galaxy: &Galaxy,
+    profile: &GalaxyDensityProfile,
+    barred: bool,
+) {
+    let Some(arms) = profile.spiral_parameters() else {
+        return;
+    };
+    let inner_radius = arms.start_radius.max(galaxy.core_exclusion_radius() as f64 * 1.08);
+    let outer_radius = arms.end_radius;
+    if inner_radius >= outer_radius {
+        return;
+    }
+
+    draw_nebula_core(painter, center, scale, galaxy.radius() as f32, 0.30);
+    let reference_radius = (arms.end_radius * 0.22).max(1.0);
+    let arm_width = (outer_radius as f32 * scale * arms.width as f32 * 2.4).clamp(2.0, 26.0);
+
+    for arm_index in 0..arms.count {
+        let mut points = Vec::with_capacity(65);
+        for step in 0..=64 {
+            let fraction = step as f64 / 64.0;
+            let radius = inner_radius + (outer_radius - inner_radius) * fraction;
+            let angle = arms.phase
+                + arms.pitch
+                    * ((radius + arms.end_radius * 0.055) / reference_radius).ln()
+                + f64::from(arm_index) * std::f64::consts::TAU / f64::from(arms.count);
+            points.push(egui::pos2(
+                center.x + radius as f32 * scale * angle.cos() as f32,
+                center.y - radius as f32 * scale * angle.sin() as f32,
+            ));
+        }
+
+        painter.add(egui::Shape::line(
+            points.clone(),
+            egui::Stroke::new(
+                arm_width,
+                egui::Color32::from_rgba_unmultiplied(48, 86, 164, 20),
+            ),
+        ));
+        painter.add(egui::Shape::line(
+            points,
+            egui::Stroke::new(
+                (arm_width * 0.28).max(1.0),
+                egui::Color32::from_rgba_unmultiplied(106, 151, 220, 25),
+            ),
+        ));
+    }
+
+    if barred {
+        let angle = arms.phase;
+        let half_length = galaxy.radius() as f32 * 0.34;
+        let half_width = galaxy.radius() as f32 * 0.075;
+        let direction = egui::vec2(angle.cos() as f32, -angle.sin() as f32);
+        let start = center - direction * half_length * scale;
+        let end = center + direction * half_length * scale;
+        painter.line_segment(
+            [start, end],
+            egui::Stroke::new(
+                (half_width * scale * 2.0).clamp(3.0, 24.0),
+                egui::Color32::from_rgba_unmultiplied(183, 109, 91, 24),
+            ),
+        );
+    }
+}
+
+fn draw_ring_nebula(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    profile: &GalaxyDensityProfile,
+) {
+    let Some((ring_radius, ring_width)) = profile.ring_parameters() else {
+        return;
+    };
+    let screen_radius = ring_radius as f32 * scale;
+    let screen_width = (ring_width as f32 * scale * 2.1).clamp(2.0, 30.0);
+    painter.circle_stroke(
+        center,
+        screen_radius,
+        egui::Stroke::new(
+            screen_width,
+            egui::Color32::from_rgba_unmultiplied(71, 117, 190, 22),
+        ),
+    );
+    painter.circle_stroke(
+        center,
+        screen_radius,
+        egui::Stroke::new(
+            (screen_width * 0.32).max(1.0),
+            egui::Color32::from_rgba_unmultiplied(150, 178, 232, 24),
+        ),
+    );
+}
+
+fn draw_spoke_nebula(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    scale: f32,
+    profile: &GalaxyDensityProfile,
+) {
+    let Some(spokes) = profile.spoke_parameters() else {
+        return;
+    };
+    let inner_radius = 18.0_f32;
+    let outer_radius = spokes.outer_radius as f32 * scale;
+    let width = (spokes.outer_radius as f32 * scale * spokes.width as f32 * 2.2)
+        .clamp(2.0, 22.0);
+
+    for spoke_index in 0..spokes.count {
+        let angle = spokes.phase as f32
+            + spoke_index as f32 * std::f32::consts::TAU / spokes.count as f32;
+        let direction = egui::vec2(angle.cos(), -angle.sin());
+        let endpoints = [
+            center + direction * inner_radius.min(outer_radius * 0.15),
+            center + direction * outer_radius,
+        ];
+        painter.line_segment(
+            endpoints,
+            egui::Stroke::new(
+                width,
+                egui::Color32::from_rgba_unmultiplied(70, 116, 188, 18),
+            ),
+        );
+        painter.line_segment(
+            endpoints,
+            egui::Stroke::new(
+                (width * 0.25).max(1.0),
+                egui::Color32::from_rgba_unmultiplied(145, 180, 232, 22),
+            ),
+        );
+    }
 }
 
 fn hexagon_vertices(center: egui::Pos2, radius: f32) -> Vec<egui::Pos2> {
