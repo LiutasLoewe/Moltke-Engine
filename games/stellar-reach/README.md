@@ -29,10 +29,9 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Habitable-zone bounds vary by stellar class and influence the chance of habitable planets; multiple-star systems use a lower stability factor.
 - Worlds receive class-appropriate planetary features and a chance of environmental or geological modifiers.
 - Two habitable continental starting worlds are guaranteed so the initial empires can always be created.
-- Systems are grouped into deterministic spatial constellations using farthest-point seeding and six Lloyd-style centroid refinement passes.
-- Each constellation is locally dense: every system links to its two nearest constellation neighbors, with an intra-constellation minimum spanning tree as a connectivity guarantee.
-- A sparse minimum spanning tree connects constellation centers through one nearest-system pair per inter-constellation link. These long links are tagged as `highway` and rendered more prominently as strategic routes.
-- A connected, bidirectional hyperlane network is represented by Moltke's `MapGraph`.
+- Hyperlanes are built from each system's two nearest neighbors across the complete galaxy, so local connections follow the nearby spiral arms, ring segments or spokes rather than an artificial Euclidean constellation partition.
+- A global minimum-spanning backbone guarantees that every system remains reachable. Only the longest backbone links (roughly one in twelve) are marked as strategic `highway` routes.
+- Hyperlane costs reflect the physical distance between systems, and every connection is stored bidirectionally in Moltke's `MapGraph`.
 
 ### Generator references
 
@@ -48,7 +47,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 ### Galaxy map and navigation
 
 - The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, keeping the current centred layouts aligned with the geometry envelope.
-- The background uses the original sparse deterministic starfield and a soft, shape-aware galactic glow.
+- The background uses a sparse deterministic starfield. Elliptical galaxies get a diffuse oval nebula, while spiral arms, bars, rings and radial spokes are drawn as separate structures using the same seed-derived geometry parameters as the generated systems.
 - Only the selected or hovered system shows its flat-top hexagonal outline. The marker has a minimum 17-pixel screen width at full-galaxy zoom and scales up with camera zoom, leaving room for future system-level fleet and station indicators.
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
 - Mouse-wheel zoom is centered on the pointer, and the map supports left- or middle-button panning.
@@ -84,7 +83,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 ### Simulation and verification
 
 - Each new galaxy receives an automatically generated internal seed; the seed is available in the collapsed Advanced / debug section for reproducibility, but players do not need to enter one.
-- Tests cover deterministic generation, all ten galaxy shapes, shape-specific elliptical and ring profiles, system spacing, distinct planetary orbits, moon orbits, graph connectivity, 1,500-system generation, valid homeworlds, non-overlapping territories, and campaign reset behavior.
+- Tests cover deterministic generation, all ten galaxy shapes, concentrated spiral/ring placement, non-overlapping system spacing, local hyperlane lengths, bidirectional highway tags, graph connectivity, 1,500-system generation, valid homeworlds, non-overlapping territories, and campaign reset behavior.
 
 ## Build and run
 

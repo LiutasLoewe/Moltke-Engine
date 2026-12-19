@@ -16,8 +16,6 @@ pub const MIN_SYSTEM_SPACING: i64 = 24;
 pub const GALACTIC_CORE_EXCLUSION_RADIUS: i64 = 110;
 
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
-const TARGET_SYSTEMS_PER_CONSTELLATION: usize = 24;
-const CONSTELLATION_RELAXATION_STEPS: usize = 6;
 const PLANET_ROMAN_NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
 const MOON_SUFFIXES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
@@ -958,88 +956,6 @@ fn retain_two_nearest(nearest: &mut [Option<(u64, usize)>; 2], candidate: (u64, 
     }
 }
 
-/// Deterministic farthest-point seeding followed by Lloyd-style centroid passes.
-/// Anchors stay in their original group so no constellation can become empty.
-fn build_constellations(positions: &[Position3]) -> (Vec<Vec<usize>>, Vec<Position3>) {
-    let constellation_count = positions
-        .len()
-        .div_ceil(TARGET_SYSTEMS_PER_CONSTELLATION)
-        .clamp(2, 64)
-        .min(positions.len());
-
-    let mut anchors = vec![0_usize];
-    while anchors.len() < constellation_count {
-        let next_anchor = (0..positions.len())
-            .filter(|candidate| !anchors.contains(candidate))
-            .max_by_key(|candidate| {
-                let nearest_distance = anchors
-                    .iter()
-                    .map(|anchor| distance_squared(positions[*candidate], positions[*anchor]))
-                    .min()
-                    .unwrap_or(0);
-                (nearest_distance, *candidate)
-            })
-            .expect("there are enough systems for every constellation anchor");
-        anchors.push(next_anchor);
-    }
-
-    let mut centers = anchors
-        .iter()
-        .map(|index| positions[*index])
-        .collect::<Vec<_>>();
-    for _ in 0..CONSTELLATION_RELAXATION_STEPS {
-        let constellations = assign_constellations(positions, &anchors, &centers);
-        for (cluster_index, members) in constellations.iter().enumerate() {
-            let member_count = members.len() as i128;
-            let sum_x = members
-                .iter()
-                .map(|index| i128::from(positions[*index].x))
-                .sum::<i128>();
-            let sum_y = members
-                .iter()
-                .map(|index| i128::from(positions[*index].y))
-                .sum::<i128>();
-            let sum_z = members
-                .iter()
-                .map(|index| i128::from(positions[*index].z))
-                .sum::<i128>();
-            centers[cluster_index] = Position3 {
-                x: (sum_x / member_count) as i64,
-                y: (sum_y / member_count) as i64,
-                z: (sum_z / member_count) as i64,
-            };
-        }
-    }
-
-    let constellations = assign_constellations(positions, &anchors, &centers);
-    (constellations, centers)
-}
-
-fn assign_constellations(
-    positions: &[Position3],
-    anchors: &[usize],
-    centers: &[Position3],
-) -> Vec<Vec<usize>> {
-    let mut constellations = vec![Vec::new(); centers.len()];
-    for (system_index, position) in positions.iter().enumerate() {
-        if let Some(anchor_cluster) = anchors.iter().position(|anchor| *anchor == system_index) {
-            constellations[anchor_cluster].push(system_index);
-            continue;
-        }
-
-        let cluster_index = centers
-            .iter()
-            .enumerate()
-            .min_by_key(|(cluster_index, center)| {
-                (distance_squared(*position, **center), *cluster_index)
-            })
-            .map(|(cluster_index, _)| cluster_index)
-            .expect("at least one constellation center exists");
-        constellations[cluster_index].push(system_index);
-    }
-    constellations
-}
-
 /// Adds a deterministic dense Prim MST over a subset of positions.
 fn connect_minimum_spanning_tree(
     members: &[usize],
@@ -1090,56 +1006,51 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
         return Ok(());
     }
 
-    let (constellations, constellation_centers) = build_constellations(positions);
+    // Build the local network from each system's two nearest systems across the
+    // complete galaxy. This keeps links on nearby arms/ring segments instead of
+    // forcing systems into Euclidean centroid clusters.
     let mut connections = BTreeSet::new();
-    let mut highway_connections = BTreeSet::new();
-
-    // Dense local connections inside each constellation.
-    for members in &constellations {
-        let mut nearest_neighbors = vec![[None, None]; members.len()];
-        for left in 0..members.len() {
-            for right in (left + 1)..members.len() {
-                let distance =
-                    distance_squared(positions[members[left]], positions[members[right]]);
-                retain_two_nearest(&mut nearest_neighbors[left], (distance, right));
-                retain_two_nearest(&mut nearest_neighbors[right], (distance, left));
-            }
+    let mut nearest_neighbors = vec![[None, None]; positions.len()];
+    for left in 0..positions.len() {
+        for right in (left + 1)..positions.len() {
+            let distance = distance_squared(positions[left], positions[right]);
+            retain_two_nearest(&mut nearest_neighbors[left], (distance, right));
+            retain_two_nearest(&mut nearest_neighbors[right], (distance, left));
         }
-
-        for (local_index, nearest) in nearest_neighbors.into_iter().enumerate() {
-            for (_, neighbor) in nearest.into_iter().flatten() {
-                let from = members[local_index];
-                let to = members[neighbor];
-                connections.insert((from.min(to), from.max(to)));
-            }
-        }
-        connect_minimum_spanning_tree(members, positions, &mut connections);
     }
 
-    // One sparse set of strategic highways connects the constellation centers.
-    let constellation_indices = (0..constellations.len()).collect::<Vec<_>>();
-    let mut constellation_links = BTreeSet::new();
-    connect_minimum_spanning_tree(
-        &constellation_indices,
-        &constellation_centers,
-        &mut constellation_links,
-    );
-
-    for (left_cluster, right_cluster) in constellation_links {
-        let closest_pair = constellations[left_cluster]
-            .iter()
-            .flat_map(|left| {
-                constellations[right_cluster]
-                    .iter()
-                    .map(move |right| (*left, *right))
-            })
-            .min_by_key(|(left, right)| distance_squared(positions[*left], positions[*right]))
-            .expect("constellations are never empty");
-        let (from, to) = closest_pair;
-        let edge = (from.min(to), from.max(to));
-        connections.insert(edge);
-        highway_connections.insert(edge);
+    for (system_index, nearest) in nearest_neighbors.into_iter().enumerate() {
+        for (_, neighbor) in nearest.into_iter().flatten() {
+            connections.insert((system_index.min(neighbor), system_index.max(neighbor)));
+        }
     }
+
+    // A global minimum-spanning backbone guarantees reachability without the
+    // long centroid-to-centroid jumps produced by spatial constellation buckets.
+    let all_systems = (0..positions.len()).collect::<Vec<_>>();
+    let mut backbone = BTreeSet::new();
+    connect_minimum_spanning_tree(&all_systems, positions, &mut backbone);
+
+    // Keep only the longest backbone links visually marked as strategic highways.
+    let mut ranked_backbone = backbone
+        .iter()
+        .map(|(from, to)| {
+            (
+                distance_squared(positions[*from], positions[*to]),
+                *from,
+                *to,
+            )
+        })
+        .collect::<Vec<_>>();
+    ranked_backbone.sort_unstable_by_key(|(distance, from, to)| (*distance, *from, *to));
+    let highway_count = ranked_backbone.len().div_ceil(12).max(1);
+    let highway_connections = ranked_backbone
+        .iter()
+        .rev()
+        .take(highway_count)
+        .map(|(_, from, to)| (*from, *to))
+        .collect::<BTreeSet<_>>();
+    connections.extend(backbone);
 
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
@@ -1366,9 +1277,36 @@ mod tests {
     }
 
     #[test]
-    fn clustered_hyperlanes_have_sparse_highways_between_constellations() {
-        let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
-            .expect("clustered galaxy");
+    fn spiral_galaxy_places_a_sparse_connector_band_outside_the_core() {
+        let galaxy =
+            Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3).expect("spiral galaxy");
+        let positions = positions(&galaxy);
+        let connector_radius = galaxy.radius() as f64 * 0.16;
+        let connector_tolerance = galaxy.radius() as f64 * 0.045;
+        let connector_systems = positions
+            .iter()
+            .filter(|position| {
+                let radius = (position.x as f64).hypot(position.y as f64);
+                (radius - connector_radius).abs() <= connector_tolerance
+            })
+            .count();
+
+        assert!(
+            connector_systems >= 6,
+            "the spiral arms need a small inner connector band outside the core; found {connector_systems} systems"
+        );
+        assert!(
+            positions.iter().all(|position| {
+                position_is_outside_core(*position, galaxy.core_exclusion_radius())
+            }),
+            "the connector band must never place a system inside the central exclusion zone"
+        );
+    }
+
+    #[test]
+    fn hyperlanes_use_local_neighbors_with_a_sparse_global_backbone() {
+        let galaxy =
+            Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3).expect("spiral galaxy");
         let highway_edges = galaxy
             .graph()
             .edges()
@@ -1376,16 +1314,36 @@ mod tests {
             .filter(|edge| edge.tags.contains("highway"))
             .count();
         let all_edges = galaxy.graph().edges().len();
+        let positions = positions(&galaxy);
+        let longest_lane = galaxy
+            .graph()
+            .edges()
+            .values()
+            .filter(|edge| edge.from < edge.to)
+            .map(|edge| {
+                let from = positions[(edge.from.0 - 1) as usize];
+                let to = positions[(edge.to.0 - 1) as usize];
+                integer_sqrt(distance_squared(from, to))
+            })
+            .max()
+            .unwrap_or(0);
 
+        assert!(
+            longest_lane < galaxy.radius() as u64 / 3,
+            "a generated route should not jump across a huge empty part of the galaxy; longest lane was {longest_lane}"
+        );
         assert_eq!(highway_edges % 2, 0, "highways are bidirectional");
-        assert!(highway_edges > 0, "constellations need connecting highways");
+        assert!(
+            highway_edges > 0,
+            "the global backbone needs a few strategic highways"
+        );
         assert!(
             highway_edges < all_edges / 4,
-            "highways should be a sparse subset of all hyperlanes"
+            "highways should remain a sparse subset of all hyperlanes"
         );
         assert!(
             all_edges > galaxy.systems().len() * 2,
-            "constellations should have a dense local network"
+            "nearest-neighbor links should form a dense local network"
         );
     }
 
