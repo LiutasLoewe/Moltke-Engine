@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::galaxy_density::{
     GalaxyDensityProfile, REFERENCE_GALAXY_RADIUS, radius_for_system_count,
 };
+use crate::galaxy_geometry::GalaxyBounds;
 
 use moltke_core::{
     DeterministicRng, EdgeId, GraphError, MapEdge, MapGraph, MapNode, NodeId, Position3,
@@ -424,6 +425,7 @@ pub struct Galaxy {
     seed: u64,
     shape: GalaxyShape,
     radius: i64,
+    bounds: GalaxyBounds,
     core_exclusion_radius: i64,
     systems: Vec<StarSystem>,
     graph: MapGraph,
@@ -458,6 +460,7 @@ impl Galaxy {
         let core_exclusion_radius =
             (GALACTIC_CORE_EXCLUSION_RADIUS as f64 * core_scale).round() as i64;
         let density_profile = GalaxyDensityProfile::new(&mut rng, shape, radius);
+        let bounds = density_profile.bounds();
         let positions = generate_positions(
             &mut rng,
             &density_profile,
@@ -608,6 +611,7 @@ impl Galaxy {
             seed,
             shape,
             radius: radius.round() as i64,
+            bounds,
             core_exclusion_radius,
             systems,
             graph,
@@ -624,6 +628,10 @@ impl Galaxy {
 
     pub fn radius(&self) -> i64 {
         self.radius
+    }
+
+    pub fn bounds(&self) -> GalaxyBounds {
+        self.bounds
     }
 
     pub fn core_exclusion_radius(&self) -> i64 {

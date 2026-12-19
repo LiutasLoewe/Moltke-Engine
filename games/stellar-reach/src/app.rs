@@ -618,20 +618,13 @@ fn draw_galaxy_map(
         );
     }
 
-    let mut max_x = 1.0_f32;
-    let mut max_y = 1.0_f32;
-    for node in galaxy.graph().nodes().values() {
-        if let Some(position) = node.position {
-            max_x = max_x.max(position.x.unsigned_abs() as f32);
-            max_y = max_y.max(position.y.unsigned_abs() as f32);
-        }
-    }
-
-    // Fit the complete generated world envelope, not only the furthest sampled stars.
-    // The small margin also keeps edge systems and their selection footprints on-screen.
-    let map_radius = galaxy.radius() as f32 * 1.08;
-    let fit_x = (rect.width() - 72.0).max(100.0) / (map_radius * 2.0);
-    let fit_y = (rect.height() - 72.0).max(100.0) / (map_radius * 2.0);
+    // Fit the geometry-derived world rectangle, not the sampled star positions.
+    // This keeps the complete galactic structure visible even when its edge is sparse.
+    let bounds = galaxy.bounds();
+    let bounds_width = bounds.width() as f32;
+    let bounds_height = bounds.height() as f32;
+    let fit_x = (rect.width() - 72.0).max(100.0) / bounds_width.max(1.0);
+    let fit_y = (rect.height() - 72.0).max(100.0) / bounds_height.max(1.0);
     let fit_scale = fit_x.min(fit_y).max(0.01);
 
     // Zoom toward the pointer, like a strategy-game map camera.
@@ -674,8 +667,8 @@ fn draw_galaxy_map(
             .map(|step| {
                 let angle = step as f32 * std::f32::consts::TAU / 72.0;
                 egui::pos2(
-                    center.x + max_x * scale * layer * angle.cos(),
-                    center.y - max_y * scale * layer * angle.sin(),
+                    center.x + (bounds_width * 0.5) * scale * layer * angle.cos(),
+                    center.y - (bounds_height * 0.5) * scale * layer * angle.sin(),
                 )
             })
             .collect::<Vec<_>>();
@@ -694,7 +687,7 @@ fn draw_galaxy_map(
         let fraction = layer as f32 / 8.0;
         painter.circle_filled(
             center,
-            (max_x.min(max_y) * scale * 0.12 * fraction).max(2.0),
+            ((bounds_width.min(bounds_height) * 0.5) * scale * 0.12 * fraction).max(2.0),
             egui::Color32::from_rgba_unmultiplied(
                 255,
                 177,
@@ -732,8 +725,8 @@ fn draw_galaxy_map(
 
     let to_screen = |position: moltke_core::Position3| {
         egui::pos2(
-            center.x + position.x as f32 * scale,
-            center.y - position.y as f32 * scale,
+            center.x + (position.x as f32 - bounds.center_x() as f32) * scale,
+            center.y - (position.y as f32 - bounds.center_y() as f32) * scale,
         )
     };
 
