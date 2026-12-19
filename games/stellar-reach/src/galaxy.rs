@@ -1305,8 +1305,8 @@ mod tests {
 
     #[test]
     fn hyperlanes_use_local_neighbors_with_a_sparse_global_backbone() {
-        let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
-            .expect("spiral galaxy");
+        let galaxy =
+            Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3).expect("spiral galaxy");
         let highway_edges = galaxy
             .graph()
             .edges()
