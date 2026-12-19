@@ -1277,6 +1277,33 @@ mod tests {
     }
 
     #[test]
+    fn spiral_galaxy_places_a_sparse_connector_band_outside_the_core() {
+        let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
+            .expect("spiral galaxy");
+        let positions = positions(&galaxy);
+        let connector_radius = galaxy.radius() as f64 * 0.16;
+        let connector_tolerance = galaxy.radius() as f64 * 0.045;
+        let connector_systems = positions
+            .iter()
+            .filter(|position| {
+                let radius = (position.x as f64).hypot(position.y as f64);
+                (radius - connector_radius).abs() <= connector_tolerance
+            })
+            .count();
+
+        assert!(
+            connector_systems >= 6,
+            "the spiral arms need a small inner connector band outside the core; found {connector_systems} systems"
+        );
+        assert!(
+            positions.iter().all(|position| {
+                position_is_outside_core(*position, galaxy.core_exclusion_radius())
+            }),
+            "the connector band must never place a system inside the central exclusion zone"
+        );
+    }
+
+    #[test]
     fn hyperlanes_use_local_neighbors_with_a_sparse_global_backbone() {
         let galaxy = Galaxy::generate_with_shape(31415, 400, GalaxyShape::Spiral3)
             .expect("spiral galaxy");
