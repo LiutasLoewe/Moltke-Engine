@@ -182,17 +182,17 @@ impl GalaxyDensityProfile {
 
         let geometry = GalaxyGeometry::new(components, radius);
         let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) = match shape {
-                GalaxyShape::Ring => (98, 0, 0),
-                GalaxyShape::Cartwheel => (66, 0, 28),
-                GalaxyShape::Spiral2
-                | GalaxyShape::Spiral3
-                | GalaxyShape::Spiral4
-                | GalaxyShape::Spiral6
-                | GalaxyShape::BarredSpiral
-                | GalaxyShape::Starburst => (0, 86, 0),
-                GalaxyShape::Spoked => (0, 0, 92),
-                GalaxyShape::Elliptical => (0, 0, 0),
-            };
+            GalaxyShape::Ring => (98, 0, 0),
+            GalaxyShape::Cartwheel => (66, 0, 28),
+            GalaxyShape::Spiral2
+            | GalaxyShape::Spiral3
+            | GalaxyShape::Spiral4
+            | GalaxyShape::Spiral6
+            | GalaxyShape::BarredSpiral
+            | GalaxyShape::Starburst => (0, 86, 0),
+            GalaxyShape::Spoked => (0, 0, 92),
+            GalaxyShape::Elliptical => (0, 0, 0),
+        };
 
         Self {
             radius,
