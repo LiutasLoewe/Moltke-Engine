@@ -62,7 +62,8 @@ impl GalaxyDensityProfile {
                     scale: radius * 0.22,
                 });
                 components.push(GalaxyComponent::Halo {
-                    strength: 0.025, scale: radius * 0.30,
+                    strength: 0.025,
+                    scale: radius * 0.30,
                 });
             }
             GalaxyShape::Ring => {
@@ -76,11 +77,21 @@ impl GalaxyDensityProfile {
                     scale: radius * 0.22,
                 });
             }
-            GalaxyShape::Spiral2 | GalaxyShape::Spiral3
-            | GalaxyShape::Spiral4 | GalaxyShape::Spiral6 => {
+            GalaxyShape::Spiral2
+            | GalaxyShape::Spiral3
+            | GalaxyShape::Spiral4
+            | GalaxyShape::Spiral6 => {
                 add_spiral_components(
-                    &mut components, radius, arm_count, phase, arm_pitch, arm_width,
-                    0.11, 0.10, 0.36, 1.12,
+                    &mut components,
+                    radius,
+                    arm_count,
+                    phase,
+                    arm_pitch,
+                    arm_width,
+                    0.11,
+                    0.10,
+                    0.36,
+                    1.12,
                 );
             }
             GalaxyShape::BarredSpiral => {
