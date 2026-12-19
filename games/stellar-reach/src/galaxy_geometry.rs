@@ -297,6 +297,7 @@ impl GalaxyGeometry {
         self.bounds
     }
 
+    #[cfg(test)]
     pub(crate) fn has_ring(&self) -> bool {
         self.components
             .iter()
