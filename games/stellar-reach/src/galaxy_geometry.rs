@@ -53,6 +53,24 @@ pub(crate) struct GalaxyGeometry {
     peak_density: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpiralArmParameters {
+    pub(crate) count: u32,
+    pub(crate) phase: f64,
+    pub(crate) pitch: f64,
+    pub(crate) width: f64,
+    pub(crate) start_radius: f64,
+    pub(crate) end_radius: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RadialSpokeParameters {
+    pub(crate) count: u32,
+    pub(crate) phase: f64,
+    pub(crate) width: f64,
+    pub(crate) outer_radius: f64,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum GalaxyComponent {
     Disk {
@@ -216,16 +234,42 @@ impl GalaxyComponent {
         }
     }
 
-    #[cfg(test)]
-    fn spiral_parameters(&self) -> Option<(u32, f64, f64, f64)> {
+    fn spiral_parameters(&self) -> Option<SpiralArmParameters> {
         match self {
             Self::SpiralArms {
                 count,
                 phase,
                 pitch,
+                width,
+                start_radius,
                 end_radius,
                 ..
-            } => Some((*count, *phase, *pitch, *end_radius)),
+            } => Some(SpiralArmParameters {
+                count: *count,
+                phase: *phase,
+                pitch: *pitch,
+                width: *width,
+                start_radius: *start_radius,
+                end_radius: *end_radius,
+            }),
+            _ => None,
+        }
+    }
+
+    fn spoke_parameters(&self) -> Option<RadialSpokeParameters> {
+        match self {
+            Self::Spokes {
+                count,
+                phase,
+                width,
+                outer_radius,
+                ..
+            } => Some(RadialSpokeParameters {
+                count: *count,
+                phase: *phase,
+                width: *width,
+                outer_radius: *outer_radius,
+            }),
             _ => None,
         }
     }
@@ -253,6 +297,7 @@ impl GalaxyGeometry {
         self.bounds
     }
 
+    #[cfg(test)]
     pub(crate) fn has_ring(&self) -> bool {
         self.components
             .iter()
@@ -265,11 +310,16 @@ impl GalaxyGeometry {
             .find_map(GalaxyComponent::ring_parameters)
     }
 
-    #[cfg(test)]
-    pub(crate) fn spiral_parameters(&self) -> Option<(u32, f64, f64, f64)> {
+    pub(crate) fn spiral_parameters(&self) -> Option<SpiralArmParameters> {
         self.components
             .iter()
             .find_map(GalaxyComponent::spiral_parameters)
+    }
+
+    pub(crate) fn spoke_parameters(&self) -> Option<RadialSpokeParameters> {
+        self.components
+            .iter()
+            .find_map(GalaxyComponent::spoke_parameters)
     }
 
     pub(crate) fn density_at(&self, x: f64, y: f64) -> f64 {

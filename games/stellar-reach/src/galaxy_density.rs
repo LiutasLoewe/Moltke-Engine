@@ -1,5 +1,7 @@
 use crate::galaxy::GalaxyShape;
-use crate::galaxy_geometry::{GalaxyBounds, GalaxyComponent, GalaxyGeometry};
+use crate::galaxy_geometry::{
+    GalaxyBounds, GalaxyComponent, GalaxyGeometry, RadialSpokeParameters, SpiralArmParameters,
+};
 
 use moltke_core::DeterministicRng;
 
@@ -15,6 +17,8 @@ pub(crate) struct GalaxyDensityProfile {
     radius: f64,
     geometry: GalaxyGeometry,
     ring_sampling_percent: u64,
+    spiral_sampling_percent: u64,
+    spoke_sampling_percent: u64,
 }
 
 impl GalaxyDensityProfile {
@@ -88,8 +92,8 @@ impl GalaxyDensityProfile {
                     phase,
                     arm_pitch,
                     arm_width,
-                    0.11,
-                    0.10,
+                    0.045,
+                    0.075,
                     0.36,
                     1.12,
                 );
@@ -102,8 +106,8 @@ impl GalaxyDensityProfile {
                     bar_angle,
                     1.05,
                     arm_width,
+                    0.045,
                     0.10,
-                    0.11,
                     0.34,
                     1.05,
                 );
@@ -122,8 +126,8 @@ impl GalaxyDensityProfile {
                     phase,
                     arm_pitch,
                     arm_width,
-                    0.07,
-                    0.07,
+                    0.035,
+                    0.065,
                     0.52,
                     1.30,
                 );
@@ -177,20 +181,25 @@ impl GalaxyDensityProfile {
         }
 
         let geometry = GalaxyGeometry::new(components, radius);
-        let ring_sampling_percent = if geometry.has_ring() {
-            match shape {
-                GalaxyShape::Ring => 94,
-                GalaxyShape::Cartwheel => 58,
-                _ => 0,
-            }
-        } else {
-            0
+        let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) = match shape {
+            GalaxyShape::Ring => (98, 0, 0),
+            GalaxyShape::Cartwheel => (66, 0, 28),
+            GalaxyShape::Spiral2
+            | GalaxyShape::Spiral3
+            | GalaxyShape::Spiral4
+            | GalaxyShape::Spiral6
+            | GalaxyShape::BarredSpiral
+            | GalaxyShape::Starburst => (0, 86, 0),
+            GalaxyShape::Spoked => (0, 0, 92),
+            GalaxyShape::Elliptical => (0, 0, 0),
         };
 
         Self {
             radius,
             geometry,
             ring_sampling_percent,
+            spiral_sampling_percent,
+            spoke_sampling_percent,
         }
     }
 
@@ -201,11 +210,25 @@ impl GalaxyDensityProfile {
     /// Candidate proposals follow the geometric components; the density field
     /// then supplies the continuous weighting used by the rejection sampler.
     pub(crate) fn sample_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
-        if self.ring_sampling_percent > 0
-            && random_range(rng, 100) < self.ring_sampling_percent
+        let proposal = random_range(rng, 100);
+        if proposal < self.ring_sampling_percent
             && let Some((ring_radius, ring_width)) = self.geometry.ring_parameters()
         {
             return self.sample_ring_candidate(rng, ring_radius, ring_width);
+        }
+
+        let spiral_limit = self.ring_sampling_percent + self.spiral_sampling_percent;
+        if proposal < spiral_limit
+            && let Some(parameters) = self.geometry.spiral_parameters()
+        {
+            return self.sample_spiral_candidate(rng, parameters);
+        }
+
+        let spoke_limit = spiral_limit + self.spoke_sampling_percent;
+        if proposal < spoke_limit
+            && let Some(parameters) = self.geometry.spoke_parameters()
+        {
+            return self.sample_spoke_candidate(rng, parameters);
         }
 
         sample_uniform_disk(rng, self.radius)
@@ -227,6 +250,47 @@ impl GalaxyDensityProfile {
         (radius * angle.cos(), radius * angle.sin())
     }
 
+    fn sample_spiral_candidate(
+        &self,
+        rng: &mut DeterministicRng,
+        parameters: SpiralArmParameters,
+    ) -> (f64, f64) {
+        if parameters.count == 0 {
+            return sample_uniform_disk(rng, self.radius);
+        }
+
+        let start_squared = parameters.start_radius.powi(2);
+        let end_squared = parameters.end_radius.powi(2);
+        let radius = (start_squared + random_unit(rng) * (end_squared - start_squared)).sqrt();
+        let arm_index = random_range(rng, u64::from(parameters.count)) as f64;
+        let arm_spacing = TAU / f64::from(parameters.count);
+        let reference_radius = (parameters.end_radius * 0.22).max(1.0);
+        let arm_angle = parameters.phase
+            + parameters.pitch * ((radius + parameters.end_radius * 0.055) / reference_radius).ln()
+            + arm_index * arm_spacing;
+        let angular_offset = (random_unit(rng) * 2.0 - 1.0) * parameters.width * 1.35;
+        let angle = arm_angle + angular_offset;
+        (radius * angle.cos(), radius * angle.sin())
+    }
+
+    fn sample_spoke_candidate(
+        &self,
+        rng: &mut DeterministicRng,
+        parameters: RadialSpokeParameters,
+    ) -> (f64, f64) {
+        if parameters.count == 0 {
+            return sample_uniform_disk(rng, self.radius);
+        }
+
+        let radius = parameters.outer_radius * random_unit(rng).sqrt();
+        let spoke_index = random_range(rng, u64::from(parameters.count)) as f64;
+        let spoke_spacing = TAU / f64::from(parameters.count);
+        let spoke_angle = parameters.phase + spoke_index * spoke_spacing;
+        let angular_offset = (random_unit(rng) * 2.0 - 1.0) * parameters.width * 1.35;
+        let angle = spoke_angle + angular_offset;
+        (radius * angle.cos(), radius * angle.sin())
+    }
+
     #[cfg(test)]
     fn density_for_test(&self, x: f64, y: f64) -> f64 {
         self.geometry.density_at(x, y)
@@ -234,12 +298,13 @@ impl GalaxyDensityProfile {
 
     #[cfg(test)]
     fn spiral_arm_angle_for_test(&self, radius: f64) -> f64 {
-        let (count, phase, pitch, end_radius) = self
+        let parameters = self
             .geometry
             .spiral_parameters()
             .expect("spiral shape should have an arm component");
-        let _ = count;
-        phase + pitch * ((radius + end_radius * 0.055) / (end_radius * 0.22)).ln()
+        parameters.phase
+            + parameters.pitch
+                * ((radius + parameters.end_radius * 0.055) / (parameters.end_radius * 0.22)).ln()
     }
 
     #[cfg(test)]
@@ -283,7 +348,7 @@ fn add_spiral_components(
         end_radius: radius,
     });
     components.push(GalaxyComponent::Halo {
-        strength: 0.010,
+        strength: 0.004,
         scale: radius * 0.31,
     });
 }
@@ -351,6 +416,72 @@ mod tests {
         assert!(
             arm_density > inter_arm_density * 4.0,
             "arm density {arm_density} should exceed inter-arm density {inter_arm_density}"
+        );
+    }
+
+    #[test]
+    fn spiral_candidates_are_concentrated_along_the_defined_arms() {
+        let density = profile(24680, GalaxyShape::Spiral4);
+        let parameters = density
+            .geometry
+            .spiral_parameters()
+            .expect("spiral shape should expose its arm parameters");
+        let spacing = TAU / f64::from(parameters.count);
+        let mut rng = DeterministicRng::seeded(24680);
+        let mut accepted = 0_usize;
+        let mut near_arm = 0_usize;
+
+        for _ in 0..5_000 {
+            let (x, y) = density.sample_candidate(&mut rng);
+            if random_unit(&mut rng) > density.acceptance_probability(x, y) {
+                continue;
+            }
+            accepted += 1;
+
+            let radius = x.hypot(y);
+            if radius < parameters.start_radius || radius > parameters.end_radius {
+                continue;
+            }
+            let theta = y.atan2(x);
+            let arm_angle = density.spiral_arm_angle_for_test(radius);
+            let relative = (theta - arm_angle).rem_euclid(spacing);
+            let distance = relative.min(spacing - relative);
+            if distance <= parameters.width * 1.8 {
+                near_arm += 1;
+            }
+        }
+
+        assert!(accepted > 1_000, "enough spiral systems should be accepted");
+        assert!(
+            near_arm as f64 / accepted as f64 > 0.78,
+            "only {near_arm} of {accepted} accepted systems follow the spiral arms"
+        );
+    }
+
+    #[test]
+    fn ring_candidates_stay_close_to_the_ring() {
+        let density = profile(13579, GalaxyShape::Ring);
+        let ring_radius = density.ring_radius_for_test();
+        let (_, ring_width) = density.geometry.ring_parameters().unwrap();
+        let mut rng = DeterministicRng::seeded(13579);
+        let mut accepted = 0_usize;
+        let mut near_ring = 0_usize;
+
+        for _ in 0..5_000 {
+            let (x, y) = density.sample_candidate(&mut rng);
+            if random_unit(&mut rng) > density.acceptance_probability(x, y) {
+                continue;
+            }
+            accepted += 1;
+            if (x.hypot(y) - ring_radius).abs() <= ring_width * 2.5 {
+                near_ring += 1;
+            }
+        }
+
+        assert!(accepted > 1_000, "enough ring systems should be accepted");
+        assert!(
+            near_ring as f64 / accepted as f64 > 0.95,
+            "only {near_ring} of {accepted} accepted systems belong to the ring band"
         );
     }
 
