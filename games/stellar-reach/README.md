@@ -16,7 +16,9 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Star placement is density-weighted: candidates are accepted according to a shape-specific stellar-density profile instead of being assigned directly to hand-drawn arms or rings.
 - The world radius scales with the square root of the requested system count, preserving approximately constant average system density as galaxies grow from 8 to 1,500 systems.
 - The empty central exclusion radius scales with the same factor, so the galactic core retains a consistent proportion at every size.
-- The density model uses a round, evenly filled Elliptical layout, exponential spiral disks, a central bulge, logarithmic spiral-arm density, an optional galactic bar, a more strongly defined ring annulus, cartwheel spokes and radial spoked structures.
+- Galaxy shape is composed from reusable geometry components: disk, bulge, spiral arms, bar, ring, radial spokes and halo. Each component carries its own strength and geometric parameters; shape presets are compositions rather than independent hard-coded density functions.
+- A geometry-derived `GalaxyBounds` rectangle encloses the outermost component envelope. The galaxy camera fits this rectangle instead of estimating its size from whichever star happened to spawn furthest from the centre.
+- Density sampling evaluates the same component composition used to define the geometry, so the ring, spiral, bar and spoke structures describe actual placement regions rather than decorative labels.
 - Seeded spatial sampling reserves a regular flat-top hexagonal footprint with a 24-unit point-to-point width for every system; equal-sized selection indicators cannot overlap, and the exact requested system count is preserved from 8 to 1,500.
 - A circular central exclusion zone with a 110-unit radius is kept clear for every galaxy shape; no star systems can spawn inside it.
 - Density-profile parameters (arm phase, pitch, width, axis ratio, bar angle and ring dimensions) vary deterministically by seed.
@@ -45,7 +47,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 
 ### Galaxy map and navigation
 
-- The galaxy map fits the complete generated world radius with a small edge margin, so presets and custom galaxy sizes remain fully visible.
+- The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, keeping the current centred layouts aligned with the geometry envelope.
 - The background uses the original sparse deterministic starfield and a soft, shape-aware galactic glow.
 - Flat-top hexagonal selection footprints follow the exact world-to-screen scale; only the selected or hovered system shows its outline, while hit testing keeps a small minimum click target.
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
