@@ -216,6 +216,7 @@ impl GalaxyComponent {
         }
     }
 
+    #[cfg(test)]
     fn spiral_parameters(&self) -> Option<(u32, f64, f64, f64)> {
         match self {
             Self::SpiralArms {
