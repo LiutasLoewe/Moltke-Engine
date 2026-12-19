@@ -102,6 +102,7 @@ impl GalaxyDensityProfile {
                 components.push(GalaxyComponent::Spokes {
                     count: 4, strength: 0.78, phase, width: 0.105,
                     radial_scale: radius * 0.72,
+                    outer_radius: radius,
                 });
                 components.push(GalaxyComponent::Bulge {
                     strength: 0.12, scale: radius * 0.17,
@@ -117,6 +118,7 @@ impl GalaxyDensityProfile {
                 components.push(GalaxyComponent::Spokes {
                     count: 6, strength: 1.0, phase, width: arm_width,
                     radial_scale: radius * 0.68,
+                    outer_radius: radius,
                 });
                 components.push(GalaxyComponent::Bulge {
                     strength: 0.22, scale: radius * 0.18,

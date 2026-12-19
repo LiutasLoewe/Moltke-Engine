@@ -54,7 +54,14 @@ pub(crate) enum GalaxyComponent {
     },
     Bar { strength: f64, angle: f64, half_length: f64, half_width: f64 },
     Ring { strength: f64, mean_radius: f64, width: f64 },
-    Spokes { count: u32, strength: f64, phase: f64, width: f64, radial_scale: f64 },
+    Spokes {
+        count: u32,
+        strength: f64,
+        phase: f64,
+        width: f64,
+        radial_scale: f64,
+        outer_radius: f64,
+    },
     Halo { strength: f64, scale: f64 },
 }
 
@@ -78,7 +85,7 @@ impl GalaxyComponent {
             Self::SpiralArms { end_radius, .. } => *end_radius,
             Self::Bar { half_length, half_width, .. } => half_length.hypot(*half_width),
             Self::Ring { mean_radius, width, .. } => mean_radius + width * 3.0,
-            Self::Spokes { radial_scale, .. } => radial_scale * 3.0,
+            Self::Spokes { outer_radius, .. } => *outer_radius,
             Self::Halo { scale, .. } => scale * 3.0,
         }
     }
@@ -124,8 +131,8 @@ impl GalaxyComponent {
             Self::Ring { strength, mean_radius, width } => {
                 strength * (-0.5 * ((radius - mean_radius) / width).powi(2)).exp()
             }
-            Self::Spokes { count, strength, phase, width, radial_scale } => {
-                if *count == 0 { return 0.0; }
+            Self::Spokes { count, strength, phase, width, radial_scale, outer_radius } => {
+                if *count == 0 || radius > *outer_radius { return 0.0; }
                 let theta = y.atan2(x);
                 let spacing = TAU / f64::from(*count);
                 let relative = (theta - *phase).rem_euclid(spacing);
