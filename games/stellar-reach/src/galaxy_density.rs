@@ -181,8 +181,7 @@ impl GalaxyDensityProfile {
         }
 
         let geometry = GalaxyGeometry::new(components, radius);
-        let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) =
-            match shape {
+        let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) = match shape {
                 GalaxyShape::Ring => (98, 0, 0),
                 GalaxyShape::Cartwheel => (66, 0, 28),
                 GalaxyShape::Spiral2
@@ -267,8 +266,7 @@ impl GalaxyDensityProfile {
         let arm_spacing = TAU / f64::from(parameters.count);
         let reference_radius = (parameters.end_radius * 0.22).max(1.0);
         let arm_angle = parameters.phase
-            + parameters.pitch
-                * ((radius + parameters.end_radius * 0.055) / reference_radius).ln()
+            + parameters.pitch * ((radius + parameters.end_radius * 0.055) / reference_radius).ln()
             + arm_index * arm_spacing;
         let angular_offset = (random_unit(rng) * 2.0 - 1.0) * parameters.width * 1.35;
         let angle = arm_angle + angular_offset;
@@ -306,9 +304,7 @@ impl GalaxyDensityProfile {
             .expect("spiral shape should have an arm component");
         parameters.phase
             + parameters.pitch
-                * ((radius + parameters.end_radius * 0.055)
-                    / (parameters.end_radius * 0.22))
-                    .ln()
+                * ((radius + parameters.end_radius * 0.055) / (parameters.end_radius * 0.22)).ln()
     }
 
     #[cfg(test)]
