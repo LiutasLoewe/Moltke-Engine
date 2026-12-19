@@ -142,9 +142,7 @@ impl GalaxyComponent {
                     strength * (-radius / scale).exp()
                 }
             }
-            Self::Bulge { strength, scale } => {
-                strength * (-0.5 * (radius / scale).powi(2)).exp()
-            }
+            Self::Bulge { strength, scale } => strength * (-0.5 * (radius / scale).powi(2)).exp(),
             Self::SpiralArms {
                 count,
                 strength,
