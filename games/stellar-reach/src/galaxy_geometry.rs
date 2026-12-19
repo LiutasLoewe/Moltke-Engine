@@ -294,17 +294,3 @@ fn rotate(x: f64, y: f64, angle: f64) -> (f64, f64) {
     let (sin, cos) = angle.sin_cos();
     (x * cos - y * sin, x * sin + y * cos)
 }
-
-#[allow(dead_code)]
-fn _shape_catalog_is_exhaustive(shape: GalaxyShape) -> &'static str {
-    match shape {
-        GalaxyShape::Elliptical => "disk+bulge+halo",
-        GalaxyShape::Ring => "ring+halo",
-        GalaxyShape::Spiral2 | GalaxyShape::Spiral3 | GalaxyShape::Spiral4
-        | GalaxyShape::Spiral6 => "disk+bulge+spiral-arms+halo",
-        GalaxyShape::BarredSpiral => "disk+bulge+bar+spiral-arms+halo",
-        GalaxyShape::Starburst => "bulge+multiple-arms+halo",
-        GalaxyShape::Cartwheel => "ring+spokes+bulge+halo",
-        GalaxyShape::Spoked => "disk+spokes+bulge+halo",
-    }
-}
