@@ -782,8 +782,8 @@ fn draw_galaxy_map(
     let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.65, 4.0);
     // Keep the system marker readable when the complete galaxy is fitted to the map.
     // Its hit-test footprint follows the same screen-space hex used for selection.
-    let system_hex_radius = (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale)
-        .max(MIN_SYSTEM_HEX_SCREEN_RADIUS);
+    let system_hex_radius =
+        (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).max(MIN_SYSTEM_HEX_SCREEN_RADIUS);
     let system_hit_radius = system_hex_radius;
 
     for system in galaxy.systems() {
