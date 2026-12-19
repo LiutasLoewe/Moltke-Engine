@@ -12,7 +12,6 @@ pub(crate) fn radius_for_system_count(system_count: usize) -> f64 {
 
 #[derive(Clone, Debug)]
 pub(crate) struct GalaxyDensityProfile {
-    shape: GalaxyShape,
     radius: f64,
     geometry: GalaxyGeometry,
     ring_sampling_percent: u64,
@@ -129,13 +128,17 @@ impl GalaxyDensityProfile {
         }
 
         let geometry = GalaxyGeometry::new(components, radius);
-        let ring_sampling_percent = match shape {
-            GalaxyShape::Ring => 94,
-            GalaxyShape::Cartwheel => 58,
-            _ => 0,
+        let ring_sampling_percent = if geometry.has_ring() {
+            match shape {
+                GalaxyShape::Ring => 94,
+                GalaxyShape::Cartwheel => 58,
+                _ => 0,
+            }
+        } else {
+            0
         };
 
-        Self { shape, radius, geometry, ring_sampling_percent }
+        Self { radius, geometry, ring_sampling_percent }
     }
 
     pub(crate) fn bounds(&self) -> GalaxyBounds {
@@ -190,10 +193,9 @@ impl GalaxyDensityProfile {
             .expect("ring shape should have a ring component").0
     }
 
-    #[cfg(test)]
-    fn shape_for_test(&self) -> GalaxyShape { self.shape }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_spiral_components(
     components: &mut Vec<GalaxyComponent>,
     radius: f64,
@@ -334,6 +336,5 @@ mod tests {
         assert!(ring.geometry.has_ring());
         assert!(!spiral.geometry.has_ring());
         assert!(spiral.geometry.spiral_parameters().is_some());
-        assert!(ring.shape_for_test() != spiral.shape_for_test());
     }
 }

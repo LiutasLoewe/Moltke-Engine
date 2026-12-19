@@ -182,6 +182,7 @@ impl GalaxyGeometry {
         self.components.iter().find_map(GalaxyComponent::ring_parameters)
     }
 
+    #[cfg(test)]
     pub(crate) fn spiral_parameters(&self) -> Option<(u32, f64, f64, f64)> {
         self.components.iter().find_map(GalaxyComponent::spiral_parameters)
     }
