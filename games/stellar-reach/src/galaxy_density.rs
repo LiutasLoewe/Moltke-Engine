@@ -19,6 +19,7 @@ pub(crate) struct GalaxyDensityProfile {
     ring_sampling_percent: u64,
     spiral_sampling_percent: u64,
     spoke_sampling_percent: u64,
+    inner_bridge_sampling_percent: u64,
 }
 
 impl GalaxyDensityProfile {
@@ -93,8 +94,8 @@ impl GalaxyDensityProfile {
                     arm_pitch,
                     arm_width,
                     0.045,
-                    0.075,
-                    0.36,
+                    0.12,
+                    0.27,
                     1.12,
                 );
             }
@@ -181,17 +182,22 @@ impl GalaxyDensityProfile {
         }
 
         let geometry = GalaxyGeometry::new(components, radius);
-        let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) = match shape {
-            GalaxyShape::Ring => (99, 0, 0),
-            GalaxyShape::Cartwheel => (70, 0, 28),
+        let (
+            ring_sampling_percent,
+            spiral_sampling_percent,
+            spoke_sampling_percent,
+            inner_bridge_sampling_percent,
+        ) = match shape {
+            GalaxyShape::Ring => (99, 0, 0, 0),
+            GalaxyShape::Cartwheel => (70, 0, 28, 0),
             GalaxyShape::Spiral2
             | GalaxyShape::Spiral3
             | GalaxyShape::Spiral4
             | GalaxyShape::Spiral6
             | GalaxyShape::BarredSpiral
-            | GalaxyShape::Starburst => (0, 97, 0),
-            GalaxyShape::Spoked => (0, 0, 98),
-            GalaxyShape::Elliptical => (0, 0, 0),
+            | GalaxyShape::Starburst => (0, 78, 0, 22),
+            GalaxyShape::Spoked => (0, 0, 98, 0),
+            GalaxyShape::Elliptical => (0, 0, 0, 0),
         };
 
         Self {
@@ -200,6 +206,7 @@ impl GalaxyDensityProfile {
             ring_sampling_percent,
             spiral_sampling_percent,
             spoke_sampling_percent,
+            inner_bridge_sampling_percent,
         }
     }
 
@@ -243,14 +250,21 @@ impl GalaxyDensityProfile {
             return self.sample_spoke_candidate(rng, parameters);
         }
 
+        let bridge_limit = spoke_limit + self.inner_bridge_sampling_percent;
+        if proposal < bridge_limit && self.geometry.spiral_parameters().is_some() {
+            return self.sample_inner_bridge_candidate(rng);
+        }
+
         sample_uniform_disk(rng, self.radius)
     }
 
     pub(crate) fn acceptance_probability(&self, x: f64, y: f64) -> f64 {
         let density = self.geometry.density_at(x, y).clamp(0.0, 1.0);
-        let has_structured_components =
-            self.ring_sampling_percent + self.spiral_sampling_percent + self.spoke_sampling_percent
-                > 0;
+        let has_structured_components = self.ring_sampling_percent
+            + self.spiral_sampling_percent
+            + self.spoke_sampling_percent
+            + self.inner_bridge_sampling_percent
+            > 0;
         if has_structured_components {
             density.powf(1.15)
         } else {
@@ -290,6 +304,16 @@ impl GalaxyDensityProfile {
             + arm_index * arm_spacing;
         let angular_offset = (random_unit(rng) * 2.0 - 1.0) * parameters.width * 1.35;
         let angle = arm_angle + angular_offset;
+        (radius * angle.cos(), radius * angle.sin())
+    }
+
+    fn sample_inner_bridge_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
+        // A sparse inner orbital band sits outside the central exclusion zone.
+        // It gives the separate spiral-arm networks nearby stepping-stone systems
+        // without filling the empty galactic core or the broad inter-arm regions.
+        let offset = (random_unit(rng) + random_unit(rng) - 1.0) * self.radius * 0.018;
+        let radius = (self.radius * 0.16 + offset).max(self.radius * 0.13);
+        let angle = random_angle(rng);
         (radius * angle.cos(), radius * angle.sin())
     }
 
