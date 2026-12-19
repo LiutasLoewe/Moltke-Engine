@@ -47,7 +47,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 
 ### Galaxy map and navigation
 
-- The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, so non-origin or asymmetric layouts remain correctly framed.
+- The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, keeping the current centred layouts aligned with the geometry envelope.
 - The background uses the original sparse deterministic starfield and a soft, shape-aware galactic glow.
 - Flat-top hexagonal selection footprints follow the exact world-to-screen scale; only the selected or hovered system shows its outline, while hit testing keeps a small minimum click target.
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
