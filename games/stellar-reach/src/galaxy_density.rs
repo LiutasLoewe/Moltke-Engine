@@ -182,15 +182,15 @@ impl GalaxyDensityProfile {
 
         let geometry = GalaxyGeometry::new(components, radius);
         let (ring_sampling_percent, spiral_sampling_percent, spoke_sampling_percent) = match shape {
-            GalaxyShape::Ring => (98, 0, 0),
-            GalaxyShape::Cartwheel => (66, 0, 28),
+            GalaxyShape::Ring => (99, 0, 0),
+            GalaxyShape::Cartwheel => (70, 0, 28),
             GalaxyShape::Spiral2
             | GalaxyShape::Spiral3
             | GalaxyShape::Spiral4
             | GalaxyShape::Spiral6
             | GalaxyShape::BarredSpiral
-            | GalaxyShape::Starburst => (0, 86, 0),
-            GalaxyShape::Spoked => (0, 0, 92),
+            | GalaxyShape::Starburst => (0, 97, 0),
+            GalaxyShape::Spoked => (0, 0, 98),
             GalaxyShape::Elliptical => (0, 0, 0),
         };
 
@@ -205,6 +205,18 @@ impl GalaxyDensityProfile {
 
     pub(crate) fn bounds(&self) -> GalaxyBounds {
         self.geometry.bounds()
+    }
+
+    pub(crate) fn spiral_parameters(&self) -> Option<SpiralArmParameters> {
+        self.geometry.spiral_parameters()
+    }
+
+    pub(crate) fn ring_parameters(&self) -> Option<(f64, f64)> {
+        self.geometry.ring_parameters()
+    }
+
+    pub(crate) fn spoke_parameters(&self) -> Option<RadialSpokeParameters> {
+        self.geometry.spoke_parameters()
     }
 
     /// Candidate proposals follow the geometric components; the density field
@@ -235,7 +247,15 @@ impl GalaxyDensityProfile {
     }
 
     pub(crate) fn acceptance_probability(&self, x: f64, y: f64) -> f64 {
-        self.geometry.density_at(x, y).clamp(0.005, 1.0).sqrt()
+        let density = self.geometry.density_at(x, y).clamp(0.0, 1.0);
+        let has_structured_components =
+            self.ring_sampling_percent + self.spiral_sampling_percent + self.spoke_sampling_percent
+                > 0;
+        if has_structured_components {
+            density.powf(1.15)
+        } else {
+            density.sqrt()
+        }
     }
 
     fn sample_ring_candidate(
@@ -453,7 +473,7 @@ mod tests {
 
         assert!(accepted > 1_000, "enough spiral systems should be accepted");
         assert!(
-            near_arm as f64 / accepted as f64 > 0.78,
+            near_arm as f64 / accepted as f64 > 0.92,
             "only {near_arm} of {accepted} accepted systems follow the spiral arms"
         );
     }
