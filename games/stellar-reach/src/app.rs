@@ -949,7 +949,13 @@ fn draw_elliptical_nebula(
             egui::Stroke::NONE,
         ));
     }
-    draw_nebula_core(painter, center, scale, bounds_width.min(bounds_height), 0.70);
+    draw_nebula_core(
+        painter,
+        center,
+        scale,
+        bounds_width.min(bounds_height),
+        0.70,
+    );
 }
 
 fn draw_nebula_core(
@@ -985,7 +991,9 @@ fn draw_spiral_nebula(
     let Some(arms) = profile.spiral_parameters() else {
         return;
     };
-    let inner_radius = arms.start_radius.max(galaxy.core_exclusion_radius() as f64 * 1.08);
+    let inner_radius = arms
+        .start_radius
+        .max(galaxy.core_exclusion_radius() as f64 * 1.08);
     let outer_radius = arms.end_radius;
     if inner_radius >= outer_radius {
         return;
@@ -1001,8 +1009,7 @@ fn draw_spiral_nebula(
             let fraction = step as f64 / 64.0;
             let radius = inner_radius + (outer_radius - inner_radius) * fraction;
             let angle = arms.phase
-                + arms.pitch
-                    * ((radius + arms.end_radius * 0.055) / reference_radius).ln()
+                + arms.pitch * ((radius + arms.end_radius * 0.055) / reference_radius).ln()
                 + f64::from(arm_index) * std::f64::consts::TAU / f64::from(arms.count);
             points.push(egui::pos2(
                 center.x + radius as f32 * scale * angle.cos() as f32,
@@ -1083,12 +1090,11 @@ fn draw_spoke_nebula(
     };
     let inner_radius = 18.0_f32;
     let outer_radius = spokes.outer_radius as f32 * scale;
-    let width = (spokes.outer_radius as f32 * scale * spokes.width as f32 * 2.2)
-        .clamp(2.0, 22.0);
+    let width = (spokes.outer_radius as f32 * scale * spokes.width as f32 * 2.2).clamp(2.0, 22.0);
 
     for spoke_index in 0..spokes.count {
-        let angle = spokes.phase as f32
-            + spoke_index as f32 * std::f32::consts::TAU / spokes.count as f32;
+        let angle =
+            spokes.phase as f32 + spoke_index as f32 * std::f32::consts::TAU / spokes.count as f32;
         let direction = egui::vec2(angle.cos(), -angle.sin());
         let endpoints = [
             center + direction * inner_radius.min(outer_radius * 0.15),
