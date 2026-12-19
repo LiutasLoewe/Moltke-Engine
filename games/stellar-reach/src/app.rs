@@ -1,3 +1,6 @@
+use std::hash::{BuildHasher, RandomState};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use eframe::egui;
 use moltke_core::NodeId;
 
@@ -9,6 +12,15 @@ use crate::{
 const SEARCH_FIELD_ID: &str = "stellar-reach-system-search";
 const MIN_MAP_ZOOM: f32 = 0.25;
 const MAX_MAP_ZOOM: f32 = 12.0;
+const MIN_SYSTEM_HEX_SCREEN_RADIUS: f32 = 8.5;
+
+fn random_seed() -> u64 {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    RandomState::new().hash_one((timestamp, std::process::id()))
+}
 
 #[derive(Default)]
 struct MapInteraction {
@@ -43,7 +55,6 @@ impl GalaxyMapCamera {
 /// Main desktop shell for Stellar Reach.
 pub struct StellarReachApp {
     session: GameSession,
-    seed_input: String,
     system_count: usize,
     galaxy_size: GalaxySize,
     galaxy_shape: GalaxyShape,
@@ -57,8 +68,7 @@ pub struct StellarReachApp {
 impl StellarReachApp {
     pub fn new(_creation_context: &eframe::CreationContext<'_>) -> Self {
         Self {
-            session: GameSession::new(42),
-            seed_input: "42".to_owned(),
+            session: GameSession::new(random_seed()),
             system_count: crate::DEFAULT_SYSTEM_COUNT,
             galaxy_size: GalaxySize::from_system_count(crate::DEFAULT_SYSTEM_COUNT),
             galaxy_shape: GalaxyShape::default(),
@@ -71,15 +81,7 @@ impl StellarReachApp {
     }
 
     fn generate_galaxy(&mut self) {
-        let seed = match self.seed_input.trim().parse::<u64>() {
-            Ok(seed) => seed,
-            Err(_) => {
-                self.status_message =
-                    "Please enter a valid unsigned integer for the galaxy seed.".to_owned();
-                return;
-            }
-        };
-
+        let seed = random_seed();
         match self
             .session
             .reset_with_configuration(seed, self.system_count, self.galaxy_shape)
@@ -89,7 +91,7 @@ impl StellarReachApp {
                 self.selected_system = None;
                 self.system_view = None;
                 self.status_message = format!(
-                    "Generated {} galaxy · seed {seed} · {} systems.",
+                    "Generated {} galaxy · {} systems.",
                     self.galaxy_shape.label(),
                     self.system_count
                 );
@@ -289,9 +291,6 @@ impl eframe::App for StellarReachApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.heading("Campaign");
-                        ui.label("Galaxy seed");
-                        ui.text_edit_singleline(&mut self.seed_input);
-
                         ui.add_space(4.0);
                         egui::ComboBox::from_label("Galaxy shape")
                             .selected_text(self.galaxy_shape.label())
@@ -374,8 +373,14 @@ impl eframe::App for StellarReachApp {
 
                         ui.separator();
                         ui.heading("Simulation");
-                        ui.label(format!("Seed: {}", self.session.seed()));
                         ui.label(format!("Tick: {}", self.session.current_tick().0));
+                        ui.collapsing("Advanced / debug", |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Internal galaxy seed:");
+                                ui.monospace(self.session.seed().to_string());
+                            });
+                            ui.label("A new seed is generated automatically for each galaxy.");
+                        });
                         ui.label(format!(
                             "{} systems · {} planets",
                             self.session.galaxy().systems().len(),
@@ -777,8 +782,9 @@ fn draw_galaxy_map(
     let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.65, 4.0);
     // The visible selection hex uses the exact generator footprint in screen space.
     // A separate minimum hit radius keeps systems selectable when the whole galaxy is fitted.
-    let system_hex_radius = crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale;
-    let system_hit_radius = system_hex_radius.max(5.5);
+    let system_hex_radius = (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale)
+        .max(MIN_SYSTEM_HEX_SCREEN_RADIUS);
+    let system_hit_radius = system_hex_radius;
 
     for system in galaxy.systems() {
         let Some(position) = galaxy
@@ -796,7 +802,7 @@ fn draw_galaxy_map(
             painter.add(egui::Shape::convex_polygon(
                 hexagon_vertices(screen_position, system_hex_radius),
                 egui::Color32::TRANSPARENT,
-                egui::Stroke::new(1.35_f32, egui::Color32::from_rgb(255, 255, 255)),
+                egui::Stroke::new(1.6_f32, egui::Color32::from_rgb(255, 255, 255)),
             ));
         }
 
@@ -864,7 +870,7 @@ fn draw_galaxy_map(
         painter.add(egui::Shape::convex_polygon(
             hexagon_vertices(to_screen(position), system_hex_radius),
             egui::Color32::TRANSPARENT,
-            egui::Stroke::new(1.25_f32, egui::Color32::from_rgb(125, 210, 230)),
+            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(125, 210, 230)),
         ));
     }
 
