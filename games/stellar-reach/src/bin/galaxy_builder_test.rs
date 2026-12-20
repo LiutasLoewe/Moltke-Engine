@@ -124,7 +124,7 @@ impl GalaxyBuilderTestApp {
 impl eframe::App for GalaxyBuilderTestApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         if self.show_controls {
-            let viewport_width = context.content_rect().width();
+            let viewport_width = context.screen_rect().width();
             let default_panel_width = (viewport_width / 3.0).clamp(280.0, 620.0);
             egui::SidePanel::left("galaxy-builder-one-third-settings")
                 .resizable(true)
