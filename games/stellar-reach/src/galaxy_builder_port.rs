@@ -154,7 +154,7 @@ pub struct PortGalaxy {
     pub travel_lanes: Vec<PortTravelLane>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PortGenerationError {
     InvalidSystemCount(usize),
     InvalidParameter(&'static str),
