@@ -45,27 +45,6 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - System-view navigation is informed by the [Stellaris Wiki main interface reference](https://agentmystia.github.io/StellarisWiki/Main_interface.html), which documents system exits linked to neighboring hyperlanes.
 
 
-### Experimental GalaxyBuilder Rust port
-
-This branch contains a standalone Rust translation of GalaxyBuilder's four original map layouts (spiral, elliptical, ring and cluster), star-type distribution, system sizes, simple planet generation and nearest-neighbour travel lanes. It is intentionally kept separate from `Galaxy::generate_with_shape` so both generators can be compared without changing the playable campaign.
-
-The port extends the reference implementation for testing: it accepts 8–1,500 systems, uses a spatial bucket index for minimum-distance checks, returns an explicit error if exact placement cannot be achieved, de-duplicates undirected travel lanes and adds a minimum-spanning backbone so every system is reachable. These are experimental changes and must pass the branch CI and visual review before any production integration.
-
-Start the standalone comparison window from the repository root:
-
-```sh
-cargo run -p stellar-reach --bin galaxy_builder_test
-```
-
-Run only the port's tests:
-
-```sh
-cargo test -p stellar-reach galaxy_builder_port
-```
-
-The tester offers all four layouts, a system-count slider, spiral settings, minimum spacing, edge radius and a reproducible seed. It displays star systems, local lanes and backbone lanes. The reference code's MIT terms are preserved in `GALAXY_BUILDER_LICENSE.txt`.
-
-
 ### Experimental GalaxyBuilder C++-to-Rust translation
 
 This branch contains a separate Rust translation of GalaxyBuilder's C++ generator. It deliberately does not call, extend or reuse Stellar Reach's production galaxy generation code. The translated generator retains the four shapes available in the original C++ project: Spiral, Elliptical, Ring and Cluster. It also translates the original star-type, system-size, planet and nearest-neighbour travel-lane generation routines.
