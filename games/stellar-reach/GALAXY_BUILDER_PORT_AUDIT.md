@@ -68,6 +68,11 @@ The C++ source and tests do, however, reveal several behaviors worth preserving 
 5. **The travel-lane graph is not guaranteed to be connected.** Each system connects to 2–4 of its nearest systems only when they are within the 150-unit limit. There is no global connectivity pass in the C++ generator, and the author's tests check that lanes exist and reference valid systems, not that the whole graph is connected.
 6. **Lane generation is quadratic.** The generator scans every other system for every system, then sorts the in-range distances. This is straightforward for the documented 1,000-system ceiling but is an obvious optimization candidate later.
 7. **Parameter validation is sparse in C++.** The generator does not validate zero/negative dimensions or invalid spiral-arm values before using them. The Rust port rejects system counts outside the documented 10–1,000 range and invalid dimensions/arm counts; the UI also constrains the ordinary parameter ranges.
+8. **The author's own tests use one system, despite the documented/UI minimum of ten.** `test_GalaxyGenerator_Full.cpp::EdgeCaseParameters` sets `systemCount = 1` and expects a valid GalaxyModel. The Rust API currently rejects values below ten to match the public 10–1,000 setting. The GUI requirement is satisfied, but this internal C++ edge case is not yet a 1:1 API match and should be decided explicitly.
+9. **The C++ class wrapper is not reproduced as an object API.** The active C++ class has `setParameters`, `getParameters`, `setSeed` and `generateGalaxy()` methods, plus an unused `generateSpiralPosition()` helper and `GenerationParameters::toXml()`. The Rust test implementation passes a parameter struct to a standalone `generate()` function. This preserves the active generation path and inputs but not the C++ class API or parameter XML method.
+
+
+The C++ root project declares CMake 3.24 in `CMakeLists.txt`, while the build guide and CMake module guide say 3.25+ is required. This is a build-documentation/version discrepancy; it does not affect the Rust generator port.
 
 ## Test coverage status
 
