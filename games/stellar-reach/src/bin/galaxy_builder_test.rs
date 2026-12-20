@@ -55,6 +55,8 @@ struct GalaxyBuilderTestApp {
     seed_text: String,
     show_lanes: bool,
     show_system_names: bool,
+    show_influence_radius: bool,
+    selected_system_id: Option<u32>,
     status: String,
     show_controls: bool,
     map_pan: egui::Vec2,
@@ -75,6 +77,8 @@ impl Default for GalaxyBuilderTestApp {
             seed_text,
             show_lanes: true,
             show_system_names: false,
+            show_influence_radius: false,
+            selected_system_id: None,
             status: String::from("Ready to generate a comparison galaxy."),
             show_controls: true,
             map_pan: egui::Vec2::ZERO,
@@ -88,9 +92,9 @@ impl Default for GalaxyBuilderTestApp {
 impl GalaxyBuilderTestApp {
     fn generate(&mut self) {
         match self.seed_text.trim().parse::<u64>() {
-            Ok(seed) => self.parameters.seed = seed,
-            Err(_) => {
-                self.status = String::from("Seed must be an unsigned integer. Use 0 for random.");
+            Ok(seed) if seed <= 999_999 => self.parameters.seed = seed,
+            _ => {
+                self.status = String::from("Seed must be between 0 and 999999. Use 0 for random.");
                 return;
             }
         }
@@ -105,6 +109,9 @@ impl GalaxyBuilderTestApp {
                     galaxy.seed
                 );
                 self.galaxy = Some(galaxy);
+                self.selected_system_id = None;
+                self.map_pan = egui::Vec2::ZERO;
+                self.map_zoom = 1.0;
             }
             Err(error) => {
                 self.status = format!("Generation failed: {error}");
@@ -117,10 +124,13 @@ impl GalaxyBuilderTestApp {
 impl eframe::App for GalaxyBuilderTestApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         if self.show_controls {
-            egui::SidePanel::left("galaxy-builder-test-controls")
+            let viewport_width = context.content_rect().width();
+            let default_panel_width = (viewport_width / 3.0).clamp(280.0, 620.0);
+            egui::SidePanel::left("galaxy-builder-one-third-settings")
                 .resizable(true)
-                .default_width(310.0)
+                .default_width(default_panel_width)
                 .show(context, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading("GalaxyBuilder Rust port");
                     ui.label("Faithful C++ generator translation · isolated test");
                     ui.separator();
@@ -156,6 +166,19 @@ impl eframe::App for GalaxyBuilderTestApp {
                     }
 
                     ui.separator();
+                    ui.label("Galaxy dimensions");
+                    ui.add(
+                        egui::Slider::new(&mut self.parameters.width, 500.0..=5_000.0)
+                            .step_by(100.0)
+                            .text("Width"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.parameters.height, 500.0..=5_000.0)
+                            .step_by(100.0)
+                            .text("Height"),
+                    );
+
+                    ui.separator();
                     egui::ComboBox::from_label("Galaxy shape")
                         .selected_text(self.parameters.shape.label())
                         .width(ui.available_width())
@@ -171,22 +194,25 @@ impl eframe::App for GalaxyBuilderTestApp {
 
                     if self.parameters.shape == PortGalaxyShape::Spiral {
                         ui.add(
-                            egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=12.0)
-                                .step_by(1.0)
+                            egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=6.0)
+                                .step_by(0.5)
                                 .text("Spiral arms"),
                         );
                         ui.add(
-                            egui::Slider::new(&mut self.parameters.spiral_tightness, 0.0..=3.0)
+                            egui::Slider::new(&mut self.parameters.spiral_tightness, 0.1..=1.0)
+                                .step_by(0.1)
                                 .text("Spiral tightness"),
                         );
                         ui.add(
-                            egui::Slider::new(&mut self.parameters.core_radius, 0.0..=0.8)
+                            egui::Slider::new(&mut self.parameters.core_radius, 0.1..=0.5)
+                                .step_by(0.05)
                                 .text("Core radius"),
                         );
                     }
 
                     ui.add(
-                        egui::Slider::new(&mut self.parameters.edge_radius, 0.1..=1.0)
+                        egui::Slider::new(&mut self.parameters.edge_radius, 0.5..=1.0)
+                            .step_by(0.05)
                             .text("Edge radius"),
                     );
 
@@ -198,17 +224,31 @@ impl eframe::App for GalaxyBuilderTestApp {
 
                     ui.checkbox(&mut self.show_lanes, "Show travel lanes");
                     ui.checkbox(&mut self.show_system_names, "Show system names");
+                    ui.checkbox(&mut self.show_influence_radius, "Show influence radius");
                     ui.add_space(8.0);
 
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 34.0],
-                            egui::Button::new("Generate galaxy"),
-                        )
-                        .clicked()
-                    {
-                        self.generate();
-                    }
+                    ui.horizontal(|ui| {
+                        let button_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                        if ui
+                            .add_sized(
+                                [button_width, 34.0],
+                                egui::Button::new("Generate galaxy"),
+                            )
+                            .clicked()
+                        {
+                            self.generate();
+                        }
+                        if ui
+                            .add_sized(
+                                [button_width, 34.0],
+                                egui::Button::new("Random galaxy"),
+                            )
+                            .clicked()
+                        {
+                            self.seed_text = String::from("0");
+                            self.generate();
+                        }
+                    });
 
                     ui.separator();
                     ui.heading("Generation result");
@@ -229,6 +269,7 @@ impl eframe::App for GalaxyBuilderTestApp {
 
                     ui.separator();
                     ui.small("The production Stellar Reach generator is not used or modified.");
+                    });
                 });
         }
 
@@ -253,18 +294,28 @@ impl eframe::App for GalaxyBuilderTestApp {
             ui.separator();
 
             let available = ui.available_size();
-            let (response, painter) = ui.allocate_painter(available, egui::Sense::click_and_drag());
+            let (response, painter) =
+                ui.allocate_painter(available, egui::Sense::click_and_drag());
             let map_rect = response.rect.shrink(14.0);
 
             if response.dragged() {
-                let drag_delta = context.input(|input| input.pointer.delta());
-                self.map_pan += drag_delta;
+                self.map_pan += context.input(|input| input.pointer.delta());
             }
 
             if response.hovered() {
-                let scroll_delta = context.input(|input| input.raw_scroll_delta.y);
+                let (scroll_delta, pointer_position) = context.input(|input| {
+                    (input.raw_scroll_delta.y, input.pointer.hover_pos())
+                });
                 if scroll_delta.abs() > f32::EPSILON {
-                    self.map_zoom = (self.map_zoom * (scroll_delta * 0.002).exp()).clamp(0.2, 8.0);
+                    let old_zoom = self.map_zoom;
+                    let new_zoom =
+                        (old_zoom * (scroll_delta * 0.002).exp()).clamp(0.1, 5.0);
+                    if let Some(pointer) = pointer_position {
+                        let pointer_offset = pointer - map_rect.center();
+                        self.map_pan = pointer_offset
+                            - (pointer_offset - self.map_pan) * (new_zoom / old_zoom);
+                    }
+                    self.map_zoom = new_zoom;
                 }
             }
 
@@ -282,15 +333,33 @@ impl eframe::App for GalaxyBuilderTestApp {
                 return;
             };
 
+            let fit_scale = (map_rect.width() / galaxy.width as f32)
+                .min(map_rect.height() / galaxy.height as f32)
+                * 0.92;
             let to_screen = |x: f64, y: f64| {
-                let normalized_x = x / galaxy.width - 0.5;
-                let normalized_y = y / galaxy.height - 0.5;
                 let center = map_rect.center() + self.map_pan;
+                let scale = fit_scale * self.map_zoom;
                 egui::pos2(
-                    center.x + normalized_x as f32 * map_rect.width() * 0.92 * self.map_zoom,
-                    center.y - normalized_y as f32 * map_rect.height() * 0.92 * self.map_zoom,
+                    center.x + (x as f32 - galaxy.width as f32 * 0.5) * scale,
+                    center.y - (y as f32 - galaxy.height as f32 * 0.5) * scale,
                 )
             };
+            let pointer_position = response.hover_pos();
+            let mut clicked_system = None;
+
+            if self.show_influence_radius {
+                let radius = 50.0 * fit_scale * self.map_zoom;
+                for system in &galaxy.systems {
+                    map_painter.circle_stroke(
+                        to_screen(system.position.x, system.position.y),
+                        radius,
+                        egui::Stroke::new(
+                            0.7,
+                            egui::Color32::from_rgba_unmultiplied(90, 110, 190, 110),
+                        ),
+                    );
+                }
+            }
 
             if self.show_lanes {
                 for lane in &galaxy.travel_lanes {
@@ -324,16 +393,71 @@ impl eframe::App for GalaxyBuilderTestApp {
                     PortStarType::BlackHole => egui::Color32::from_rgb(174, 133, 220),
                 };
                 let point = to_screen(system.position.x, system.position.y);
-                map_painter.circle_filled(point, 2.0, color);
-                if self.show_system_names {
-                    map_painter.text(
-                        point + egui::vec2(4.0, -4.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        &system.name,
-                        egui::FontId::proportional(9.0),
-                        egui::Color32::from_rgb(190, 202, 220),
+                let world_radius = match system.size {
+                    stellar_reach::galaxy_builder_port::PortSystemSize::Small => 15.0,
+                    stellar_reach::galaxy_builder_port::PortSystemSize::Medium => 18.0,
+                    stellar_reach::galaxy_builder_port::PortSystemSize::Large => 22.0,
+                    stellar_reach::galaxy_builder_port::PortSystemSize::Huge => 26.0,
+                };
+                let marker_radius = (world_radius * fit_scale * self.map_zoom).clamp(2.0, 18.0);
+                let is_selected = self.selected_system_id == Some(system.id);
+                let is_hovered = pointer_position
+                    .is_some_and(|pointer| pointer.distance(point) <= marker_radius.max(7.0));
+
+                if is_hovered {
+                    clicked_system = Some(system.id);
+                    map_painter.circle_stroke(
+                        point,
+                        marker_radius + 4.0,
+                        egui::Stroke::new(1.2, egui::Color32::WHITE),
                     );
                 }
+                if is_selected {
+                    map_painter.circle_stroke(
+                        point,
+                        marker_radius + 6.0,
+                        egui::Stroke::new(1.8, egui::Color32::from_rgb(255, 130, 65)),
+                    );
+                }
+
+                map_painter.circle_filled(point, marker_radius, color);
+                if self.show_system_names || is_selected {
+                    map_painter.text(
+                        point + egui::vec2(marker_radius + 4.0, -marker_radius),
+                        egui::Align2::LEFT_BOTTOM,
+                        &system.name,
+                        egui::FontId::proportional(10.0),
+                        egui::Color32::from_rgb(210, 220, 235),
+                    );
+                }
+            }
+
+            if response.clicked() {
+                self.selected_system_id = clicked_system;
+            }
+
+            if let Some(selected_id) = self.selected_system_id
+                && let Some(system) = galaxy.systems.iter().find(|system| system.id == selected_id)
+            {
+                map_painter.rect_filled(
+                    egui::Rect::from_min_size(
+                        map_rect.left_bottom() + egui::vec2(12.0, -54.0),
+                        egui::vec2(280.0, 40.0),
+                    ),
+                    4.0,
+                    egui::Color32::from_rgba_unmultiplied(18, 24, 38, 220),
+                );
+                map_painter.text(
+                    map_rect.left_bottom() + egui::vec2(22.0, -34.0),
+                    egui::Align2::LEFT_CENTER,
+                    format!(
+                        "{} · {} planets",
+                        system.name,
+                        system.planets.len()
+                    ),
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::WHITE,
+                );
             }
         });
     }
