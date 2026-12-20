@@ -73,7 +73,7 @@ The C++ source and tests do, however, reveal several behaviors worth preserving 
 
 1. **System counts are not guaranteed to be exact.** Each placement algorithm has a cap of `systemCount * 10` attempts, and cluster placement has a separate cap per cluster. The author's tests explicitly allow a shortfall: at least 90% for the spiral count test and at least 80% for the all-shapes test. The Rust test suite now includes the 80% all-shapes tolerance and parameter-effect tests.
 2. **The 50-unit minimum separation is a soft limit.** Spiral placement accepts a candidate after `attempts > systemCount * 3`; elliptical, ring and cluster placement use `attempts > systemCount * 5`. Those fallbacks bypass the normal spacing check. Close pairs can therefore exist by design in difficult placements.
-3. **Spiral-arm input is fractional, but the implementation truncates it for the arm loop.** The QML slider allows increments of 0.5, while C++ casts `spiralArms` to an integer for the arm count and divides the base angle by the original floating-point value. Values such as 2.5 therefore have surprising geometry. The Rust UI preserves the original 0.5 step for comparison; the behavior should be fixed only in a clearly separated improvement phase.
+3. **The original C++ spiral-arm input is fractional, but the implementation truncates it for the arm loop.** The QML slider allows increments of 0.5, while C++ casts `spiralArms` to an integer for the arm count and divides the base angle by the original floating-point value. Values such as 2.5 therefore have surprising geometry. The Rust improvement branch replaces this with an integer `u32` arm count and a whole-number 1–6 slider, so the loop count and angular divisor use the same value. This is an intentional fix, not byte-for-byte UI parity.
 4. **The original C++ probability buckets are off by one.** The source draws an integer from the inclusive range 0–100, then uses thresholds such as `rand < 95`. That makes the final system-size bucket 6/101 values (not 5%), the Black Hole bucket 2/101 (not 1%), and the Toxic planet bucket 4/101 (not 3%). The Rust test port now corrects categorical probabilities to exact 0–99 buckets matching the documented percentages: star types 50/25/10/7/5/2/1, system sizes 40/35/20/5, and planet types 35/15/15/10/10/7/5/3. Other 0–100 uses (planet counts, moons and cluster counts) remain separate and unchanged.
 5. **The travel-lane graph is not guaranteed to be connected.** Each system connects to 2–4 of its nearest systems only when they are within the 150-unit limit. There is no global connectivity pass in the C++ generator, and the author's tests check that lanes exist and reference valid systems, not that the whole graph is connected.
 6. **Lane generation is quadratic.** The generator scans every other system for every system, then sorts the in-range distances. This is straightforward for the documented 1,000-system ceiling but is an obvious optimization candidate later.
@@ -97,7 +97,7 @@ The Rust tests currently cover:
 - unique travel-lane IDs and valid lane endpoints;
 - local travel-lane distance limits;
 - exactly N−1 unique backbone relations, bidirectional backbone edges and graph-wide reachability for all four shapes;
-- spiral arm count and tightness affecting the distribution;
+- positive integer spiral-arm validation, arm count and tightness affecting the distribution;
 - core/edge settings affecting the radial spread.
 
 Still recommended before considering the generator improvements complete:
