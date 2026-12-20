@@ -141,7 +141,11 @@ impl eframe::App for GalaxyBuilderTestApp {
                             .show_ui(ui, |ui| {
                                 for preset in GalaxySizePreset::ALL {
                                     if ui
-                                        .selectable_value(&mut self.size_preset, preset, preset.label())
+                                        .selectable_value(
+                                            &mut self.size_preset,
+                                            preset,
+                                            preset.label(),
+                                        )
                                         .changed()
                                         && let Some(count) = preset.system_count()
                                     {
@@ -240,10 +244,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                 self.generate();
                             }
                             if ui
-                                .add_sized(
-                                    [button_width, 34.0],
-                                    egui::Button::new("Random galaxy"),
-                                )
+                                .add_sized([button_width, 34.0], egui::Button::new("Random galaxy"))
                                 .clicked()
                             {
                                 self.seed_text = String::from("0");
@@ -352,7 +353,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                         to_screen(system.position.x, system.position.y),
                         radius,
                         egui::Stroke::new(
-                            0.7,
+                            0.7_f32,
                             egui::Color32::from_rgba_unmultiplied(90, 110, 190, 110),
                         ),
                     );
@@ -407,14 +408,14 @@ impl eframe::App for GalaxyBuilderTestApp {
                     map_painter.circle_stroke(
                         point,
                         marker_radius + 4.0,
-                        egui::Stroke::new(1.2, egui::Color32::WHITE),
+                        egui::Stroke::new(1.2_f32, egui::Color32::WHITE),
                     );
                 }
                 if is_selected {
                     map_painter.circle_stroke(
                         point,
                         marker_radius + 6.0,
-                        egui::Stroke::new(1.8, egui::Color32::from_rgb(255, 130, 65)),
+                        egui::Stroke::new(1.8_f32, egui::Color32::from_rgb(255, 130, 65)),
                     );
                 }
 
