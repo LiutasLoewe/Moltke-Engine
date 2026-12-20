@@ -285,10 +285,8 @@ impl eframe::App for GalaxyBuilderTestApp {
                 let normalized_y = y / galaxy.height - 0.5;
                 let center = map_rect.center() + self.map_pan;
                 egui::pos2(
-                    center.x
-                        + normalized_x as f32 * map_rect.width() * 0.92 * self.map_zoom,
-                    center.y
-                        - normalized_y as f32 * map_rect.height() * 0.92 * self.map_zoom,
+                    center.x + normalized_x as f32 * map_rect.width() * 0.92 * self.map_zoom,
+                    center.y - normalized_y as f32 * map_rect.height() * 0.92 * self.map_zoom,
                 )
             };
 
