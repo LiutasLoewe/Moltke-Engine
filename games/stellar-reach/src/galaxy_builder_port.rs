@@ -164,7 +164,7 @@ impl fmt::Display for PortGenerationError {
             ),
             Self::InvalidParameter(name) => {
                 write!(formatter, "invalid generation parameter: {name}")
-            },
+            }
         }
     }
 }
@@ -227,7 +227,9 @@ impl GalaxyBuilderPortGenerator {
 
 fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortGenerationError> {
     if !(MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT).contains(&parameters.system_count) {
-        return Err(PortGenerationError::InvalidSystemCount(parameters.system_count));
+        return Err(PortGenerationError::InvalidSystemCount(
+            parameters.system_count,
+        ));
     }
     if !parameters.width.is_finite()
         || !parameters.height.is_finite()
@@ -243,7 +245,9 @@ fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortG
         || !parameters.core_radius.is_finite()
         || !parameters.edge_radius.is_finite()
     {
-        return Err(PortGenerationError::InvalidParameter("spiral/core/edge parameters"));
+        return Err(PortGenerationError::InvalidParameter(
+            "spiral/core/edge parameters",
+        ));
     }
     Ok(())
 }
@@ -294,11 +298,10 @@ fn generate_spiral_galaxy(
             } else {
                 system_in_arm as f64 / (systems_in_this_arm - 1) as f64
             };
-            let radius = minimum_radius
-                + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
+            let radius =
+                minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
             let base_angle = TAU * arm as f64 / parameters.spiral_arms;
-            let spiral_angle =
-                base_angle + arm_progress * parameters.spiral_tightness * TAU;
+            let spiral_angle = base_angle + arm_progress * parameters.spiral_tightness * TAU;
             let random_angle_offset = (random_unit(rng) - 0.5) * 0.2;
             let random_radius_offset = (random_unit(rng) - 0.5) * (maximum_radius * 0.05);
             let final_angle = spiral_angle + random_angle_offset;
@@ -482,8 +485,9 @@ fn connect_nearest_systems(
                 .total_cmp(&right.0)
                 .then_with(|| left.1.cmp(&right.1))
         });
-        let connections_to_make =
-            distances.len().min(2 + (random_int_0_100(rng) % 3) as usize);
+        let connections_to_make = distances
+            .len()
+            .min(2 + (random_int_0_100(rng) % 3) as usize);
 
         // Deliberately preserve the original behavior: the other endpoint may
         // independently add the reverse lane with a different lane ID.
@@ -722,11 +726,8 @@ mod tests {
 
     #[test]
     fn generated_planets_have_valid_source_ranges() {
-        let galaxy = GalaxyBuilderPortGenerator::generate(parameters(
-            PortGalaxyShape::Cluster,
-            50,
-        ))
-        .unwrap();
+        let galaxy =
+            GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Cluster, 50)).unwrap();
         for system in &galaxy.systems {
             assert!((1..=12).contains(&system.planets.len()));
             for (index, planet) in system.planets.iter().enumerate() {
@@ -745,8 +746,7 @@ mod tests {
     #[test]
     fn travel_lanes_use_the_source_distance_limit_and_unique_ids() {
         let galaxy =
-            GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Spiral, 100))
-                .unwrap();
+            GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Spiral, 100)).unwrap();
         let mut lane_ids = BTreeSet::new();
         for lane in &galaxy.travel_lanes {
             assert!(lane_ids.insert(lane.id));
