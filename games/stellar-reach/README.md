@@ -19,7 +19,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Galaxy shape is composed from reusable geometry components: disk, bulge, spiral arms, bar, ring, radial spokes and halo. Each component carries its own strength and geometric parameters; shape presets are compositions rather than independent hard-coded density functions.
 - A geometry-derived `GalaxyBounds` rectangle encloses the outermost component envelope. The galaxy camera fits this rectangle instead of estimating its size from whichever star happened to spawn furthest from the centre.
 - Density sampling evaluates the same component composition used to define the geometry, so the ring, spiral, bar and spoke structures describe actual placement regions rather than decorative labels.
-- Spatial sampling reserves a regular flat-top hexagonal placement footprint with a 24-unit point-to-point width for every system; generated footprints cannot overlap, and the exact requested system count is preserved from 8 to 1,500.
+- Spatial sampling enforces a 40-unit minimum center-to-center distance between systems. This physical clearance is independent of the screen-space selection hex, leaving room for future fleet, starbase and empire markers; the exact requested system count is preserved from 8 to 1,500.
 - A circular central exclusion zone with a 110-unit radius is kept clear for every galaxy shape; no star systems can spawn inside it.
 - Density-profile parameters (arm phase, pitch, width, axis ratio, bar angle and ring dimensions) vary deterministically by seed.
 - Star classes include main-sequence spectral families and rarer stellar remnants or exotic objects.
@@ -88,7 +88,7 @@ See [GALAXY_BUILDER_PORT_AUDIT.md](GALAXY_BUILDER_PORT_AUDIT.md) for a feature-b
 
 - The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, keeping the current centred layouts aligned with the geometry envelope.
 - The background uses a sparse deterministic starfield. Elliptical galaxies get a diffuse oval nebula, while spiral arms, bars, rings and radial spokes are drawn as separate structures using the same seed-derived geometry parameters as the generated systems.
-- Only the selected or hovered system shows its flat-top hexagonal outline. The marker has a minimum 17-pixel screen width at full-galaxy zoom and scales up with camera zoom, leaving room for future system-level fleet and station indicators.
+- Only the selected or hovered system shows its flat-top hexagonal outline. Its screen-space radius is clamped between 10 and 14 pixels: it stays compact when zoomed out and stops growing after reaching its readable close-up size. The hex size is independent of the 40-unit system-center spacing.
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
 - Mouse-wheel zoom is centered on the pointer, and the map supports left- or middle-button panning.
 - A single click selects a star system; a double-click or Enter opens its dedicated system view.
