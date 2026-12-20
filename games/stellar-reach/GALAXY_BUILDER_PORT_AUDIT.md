@@ -104,3 +104,18 @@ Still recommended before improving the algorithms:
 7. Optimize placement and lane construction only after profiling representative 200–1,000-system maps.
 
 No item above has been silently changed as part of this audit unless explicitly marked as part of the test-window/UI work.
+
+## Additional findings in the original Qt/QML application
+
+These are application/UI findings, not changes to the procedural generator:
+
+1. **System marker-size enum mapping is off by one.** `SystemSize` is declared in `GalaxyCore/utilities/Common.h` as `Small=0, Medium=1, Large=2, Huge=3`. `StarSystemViewModel::systemSize()` exposes that enum value directly as an integer. However, `SystemNode.qml::getSystemRadius()` interprets 0 as Tiny, 1 as Small, 2 as Medium, 3 as Large and 4 as Huge. Therefore Small renders as Tiny, Medium as Small, Large as Medium and Huge as Large; the Huge visual case is never reached. This is a confirmed original visualization bug.
+2. **Seed display has an explicit TODO.** `ParameterPanel.qml` initializes its Seed SpinBox with the literal `value: 0` and comments `TODO: Add seed property to GalaxyController`. Although changing the SpinBox calls `setGenerationSeed(value)`, the displayed value is not bound to the controller's current seed.
+3. **Two management controls are unfinished.** `ParameterPanel.qml` disables “Manage Systems” with `TODO: Implement system management` and disables “Trade Routes” with `TODO: Implement trade route management`.
+4. **Faction creation needed a documented fix.** `FACTION_CREATION_ENHANCEMENT.md` records a previous issue where faction creation needed to retain a valid reference to its selected homeworld system. The author documents a new ViewModel method, signal changes and a unit test for the homeworld link. This is part of the faction subsystem, not the galaxy-generation port.
+5. **The test suite has some weak/randomized assertions.** `test_planet_generation.cpp::PlanetTypeDistributionIsRealistic` generates one small sample and its final assertion counts every defined planet type into either the “rocky” or “gas giant” group, making the final condition too weak to prove a realistic distribution. `GasGiantsHaveMoreMoons` also bases a statistical expectation on one randomly generated system, so its result can depend heavily on the seed/sample. These tests should use a fixed seed and larger samples with explicit tolerance bands in a later testing pass.
+
+## Porting boundary reminder
+
+The current task ports and evaluates the modular C++ galaxy generator. The Qt app's QML controls, system marker art, detail/property dialogs, faction editor, XML import/export and PNG export are not part of the generator algorithm itself. The standalone Rust viewer reproduces the relevant generator controls and basic map interactions; it does not claim to be a full replacement for the author's Qt application.
+
