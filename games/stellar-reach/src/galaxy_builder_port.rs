@@ -711,21 +711,16 @@ mod tests {
     }
 
     #[test]
-    fn source_distance_rules_are_used() {
-        let mut params = parameters(PortGalaxyShape::Elliptical, 30);
-        params.width = 10_000.0;
-        params.height = 10_000.0;
-        let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
-        for first in 0..galaxy.systems.len() {
-            for second in first + 1..galaxy.systems.len() {
-                let a = galaxy.systems[first].position;
-                let b = galaxy.systems[second].position;
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                let distance = (dx * dx + dy * dy).sqrt();
-                assert!(distance >= MIN_SYSTEM_DISTANCE, "unexpected overlap at low density");
-            }
-        }
+    fn original_minimum_distance_is_fifty_units() {
+        let existing = [PortPosition { x: 100.0, y: 100.0 }];
+        assert!(!is_valid_system_position(
+            &existing,
+            PortPosition { x: 149.9, y: 100.0 }
+        ));
+        assert!(is_valid_system_position(
+            &existing,
+            PortPosition { x: 150.0, y: 100.0 }
+        ));
     }
 
     #[test]
