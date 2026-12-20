@@ -56,6 +56,9 @@ struct GalaxyBuilderTestApp {
     show_lanes: bool,
     show_system_names: bool,
     status: String,
+    show_controls: bool,
+    map_pan: egui::Vec2,
+    map_zoom: f32,
 }
 
 impl Default for GalaxyBuilderTestApp {
@@ -73,6 +76,9 @@ impl Default for GalaxyBuilderTestApp {
             show_lanes: true,
             show_system_names: false,
             status: String::from("Ready to generate a comparison galaxy."),
+            show_controls: true,
+            map_pan: egui::Vec2::ZERO,
+            map_zoom: 1.0,
         };
         app.generate();
         app
@@ -110,7 +116,8 @@ impl GalaxyBuilderTestApp {
 
 impl eframe::App for GalaxyBuilderTestApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        egui::SidePanel::left("galaxy-builder-test-controls")
+        if self.show_controls {
+            egui::SidePanel::left("galaxy-builder-test-controls")
             .resizable(true)
             .default_width(310.0)
             .show(context, |ui| {
@@ -219,17 +226,51 @@ impl eframe::App for GalaxyBuilderTestApp {
                 ui.separator();
                 ui.small("The production Stellar Reach generator is not used or modified.");
             });
+        }
 
         egui::CentralPanel::default().show(context, |ui| {
-            ui.heading("Galaxy map");
-            ui.label("The map is drawn directly from the translated GalaxyBuilder coordinates.");
+            ui.horizontal(|ui| {
+                if self.show_controls {
+                    if ui.button("Hide settings").clicked() {
+                        self.show_controls = false;
+                    }
+                } else if ui.button("Show settings").clicked() {
+                    self.show_controls = true;
+                }
+
+                if ui.button("Reset view").clicked() {
+                    self.map_pan = egui::Vec2::ZERO;
+                    self.map_zoom = 1.0;
+                }
+
+                ui.label(format!("Zoom: {:.0}%", self.map_zoom * 100.0));
+                ui.label("Drag to pan · Mouse wheel to zoom");
+            });
+            ui.separator();
+
             let available = ui.available_size();
-            let (response, painter) = ui.allocate_painter(available, egui::Sense::hover());
+            let (response, painter) =
+                ui.allocate_painter(available, egui::Sense::click_and_drag());
             let map_rect = response.rect.shrink(14.0);
-            painter.rect_filled(map_rect, 0.0, egui::Color32::from_rgb(4, 8, 20));
+
+            if response.dragged() {
+                let drag_delta = context.input(|input| input.pointer.delta());
+                self.map_pan += drag_delta;
+            }
+
+            if response.hovered() {
+                let scroll_delta = context.input(|input| input.raw_scroll_delta.y);
+                if scroll_delta.abs() > f32::EPSILON {
+                    self.map_zoom = (self.map_zoom * (scroll_delta * 0.002).exp())
+                        .clamp(0.2, 8.0);
+                }
+            }
+
+            let map_painter = painter.with_clip_rect(map_rect);
+            map_painter.rect_filled(map_rect, 0.0, egui::Color32::from_rgb(4, 8, 20));
 
             let Some(galaxy) = &self.galaxy else {
-                painter.text(
+                map_painter.text(
                     map_rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "No galaxy generated",
@@ -242,9 +283,12 @@ impl eframe::App for GalaxyBuilderTestApp {
             let to_screen = |x: f64, y: f64| {
                 let normalized_x = x / galaxy.width - 0.5;
                 let normalized_y = y / galaxy.height - 0.5;
+                let center = map_rect.center() + self.map_pan;
                 egui::pos2(
-                    map_rect.center().x + normalized_x as f32 * map_rect.width() * 0.92,
-                    map_rect.center().y - normalized_y as f32 * map_rect.height() * 0.92,
+                    center.x
+                        + normalized_x as f32 * map_rect.width() * 0.92 * self.map_zoom,
+                    center.y
+                        - normalized_y as f32 * map_rect.height() * 0.92 * self.map_zoom,
                 )
             };
 
@@ -256,7 +300,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                     let Some(to) = galaxy.systems.get(lane.to_system as usize - 1) else {
                         continue;
                     };
-                    painter.line_segment(
+                    map_painter.line_segment(
                         [
                             to_screen(from.position.x, from.position.y),
                             to_screen(to.position.x, to.position.y),
@@ -280,9 +324,9 @@ impl eframe::App for GalaxyBuilderTestApp {
                     PortStarType::BlackHole => egui::Color32::from_rgb(174, 133, 220),
                 };
                 let point = to_screen(system.position.x, system.position.y);
-                painter.circle_filled(point, 2.0, color);
+                map_painter.circle_filled(point, 2.0, color);
                 if self.show_system_names {
-                    painter.text(
+                    map_painter.text(
                         point + egui::vec2(4.0, -4.0),
                         egui::Align2::LEFT_BOTTOM,
                         &system.name,
