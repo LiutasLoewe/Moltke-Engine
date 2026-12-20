@@ -1,0 +1,106 @@
+# GalaxyBuilder C++ → Rust port audit
+
+Audit date: 2026-12-20  
+Reference repository: [guilhermehenschel/GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder)  
+Reference branch: `main`  
+Rust test branch: `stellar-reach-galaxy-test`
+
+## Scope and active C++ implementation
+
+The active C++ generator is `modules/GalaxyFactories/src/GalaxyGenerator.cpp`, declared in `modules/GalaxyFactories/include/ggh/modules/GalaxyFactories/GalaxyGenerator.h`. Its shared constants and enums are in `modules/GalaxyCore/utilities/include/ggh/modules/GalaxyCore/utilities/Common.h`; parameters are in `modules/GalaxyFactories/include/ggh/modules/GalaxyFactories/Types.h`.
+
+The repository also contains an older-looking `src/GalaxyGenerator.cpp` tree, but the root `CMakeLists.txt` builds `modules/` and `app/`; it does not add that root `src/` directory. This port therefore follows the modular `GalaxyFactories` implementation, not the unused legacy source tree.
+
+This is a port of the **procedural galaxy generator**, not a port of the entire Qt application.
+
+## Translation checklist
+
+| Original C++ generator behavior | Rust port status |
+|---|---|
+| Spiral placement and arm progression | Ported |
+| Elliptical placement | Ported |
+| Ring placement | Ported |
+| Cluster placement | Ported |
+| Minimum-distance validation and retry thresholds | Ported |
+| Attempt caps and possible shortfall | Ported |
+| Star-type probabilities/thresholds | Ported |
+| System-size probabilities/thresholds | Ported |
+| Planet-count rules by system size | Ported |
+| Planet types, names, size, mass, moons and temperatures | Ported |
+| Nearest-neighbor travel-lane selection | Ported |
+| Original default dimensions and generation parameters | Ported |
+| Seed value of zero means generate a random seed | Ported, but with a different RNG engine |
+| Interactive map pan and zoom | Ported in the test window |
+| System-name / travel-lane display toggles | Ported |
+| Influence-radius display toggle | Ported in the test window |
+| Basic system click selection and a small selection label | Partially ported; the original property/details panel is not |
+| PNG export | Not ported |
+| Original Qt/QML MainWindow and GalaxyController | Not ported |
+| Full system/planet property dialogs and ViewModels | Not ported |
+| Faction editor, faction models and faction management | Not ported |
+| XML import/export and QML exporter | Not ported |
+| Save/load | Not in the original README's current feature list; it is listed as future work |
+
+The test application now starts with a resizable settings panel at approximately one third of the window and the galaxy canvas in the remaining two thirds. The panel includes the original dimensions and spiral/density control ranges, the Stellaris-inspired size presets, and Custom 10–1,000 systems. The map uses a uniform aspect-preserving fit, left-drag panning, pointer-centered wheel zoom, reset, system labels, lanes, influence circles and basic selection.
+
+## Known compatibility difference
+
+The C++ generator uses `std::mt19937`, `std::uniform_real_distribution<double>` and `std::uniform_int_distribution<int>`. The Rust port currently uses Moltke's deterministic SplitMix64 `DeterministicRng`, with a 53-bit float conversion and an unbiased integer range.
+
+Consequences:
+
+- A non-zero Rust seed is repeatable inside the Rust port.
+- The same numeric seed does **not** produce the same coordinates or properties as the C++ program.
+- Different C++ standard-library implementations may also map uniform distributions differently even when they use the same MT19937 engine.
+
+This is an identified porting gap, not a claimed bug fix. A dedicated MT19937 compatibility implementation and cross-language golden tests should be a separate follow-up before claiming seed-for-seed parity.
+
+## Findings in the author's source and tests
+
+The author's README does not contain a dedicated known-bugs section. The repository currently has no GitHub Issues (the all-issues API returned an empty list). The README does list future enhancements: save/load, more realistic stellar distribution, empire borders, resource distribution, 3D visualization, animation and networking.
+
+The C++ source and tests do, however, reveal several behaviors worth preserving during the translation phase and reviewing during a later improvement phase:
+
+1. **System counts are not guaranteed to be exact.** Each placement algorithm has a cap of `systemCount * 10` attempts, and cluster placement has a separate cap per cluster. The author's tests explicitly allow a shortfall: at least 90% for the spiral count test and at least 80% for the all-shapes test. The Rust test suite now includes the 80% all-shapes tolerance and parameter-effect tests.
+2. **The 50-unit minimum separation is a soft limit.** Spiral placement accepts a candidate after `attempts > systemCount * 3`; elliptical, ring and cluster placement use `attempts > systemCount * 5`. Those fallbacks bypass the normal spacing check. Close pairs can therefore exist by design in difficult placements.
+3. **Spiral-arm input is fractional, but the implementation truncates it for the arm loop.** The QML slider allows increments of 0.5, while C++ casts `spiralArms` to an integer for the arm count and divides the base angle by the original floating-point value. Values such as 2.5 therefore have surprising geometry. The Rust UI preserves the original 0.5 step for comparison; the behavior should be fixed only in a clearly separated improvement phase.
+4. **Some documented probability comments are off by one.** The source draws an integer from the inclusive range 0–100, then uses thresholds such as `rand < 95`. That makes the final system-size bucket 6/101 values (not 5%), the Black Hole bucket 2/101 (not 1%), and the Toxic planet bucket 4/101 (not 3%). The Rust port currently preserves those thresholds rather than silently changing the distribution.
+5. **The travel-lane graph is not guaranteed to be connected.** Each system connects to 2–4 of its nearest systems only when they are within the 150-unit limit. There is no global connectivity pass in the C++ generator, and the author's tests check that lanes exist and reference valid systems, not that the whole graph is connected.
+6. **Lane generation is quadratic.** The generator scans every other system for every system, then sorts the in-range distances. This is straightforward for the documented 1,000-system ceiling but is an obvious optimization candidate later.
+7. **Parameter validation is sparse in C++.** The generator does not validate zero/negative dimensions or invalid spiral-arm values before using them. The Rust port rejects system counts outside the documented 10–1,000 range and invalid dimensions/arm counts; the UI also constrains the ordinary parameter ranges.
+
+## Test coverage status
+
+The Rust tests currently cover:
+
+- documented 10–1,000 count boundaries and representative size values;
+- original default parameter values;
+- reproducibility for a fixed Rust seed;
+- all four shapes and coordinate bounds;
+- the 50-unit placement predicate;
+- planet property and orbital-order sanity;
+- travel-lane IDs, endpoint inequality and the 150-unit distance limit;
+- spiral arm count and tightness affecting the distribution;
+- core/edge settings affecting the radial spread;
+- the author's 80% minimum-count tolerance for all four shapes.
+
+Still recommended before improving the algorithms:
+
+- run deterministic golden cases against a compiled C++ reference on the same parameter sets;
+- test the author's 90% spiral count tolerance for 10, 25, 50, 100 and 200 systems;
+- test every shape at the Stellaris preset counts (200, 400, 600, 800 and 1,000) and at 1,000 × 1,000 dimensions;
+- assert all travel-lane endpoints refer to generated systems and record connected-component counts without forcing connectivity yet;
+- add distribution-frequency tests with tolerances, so the inclusive 0–100 probability issue is visible;
+- add regression cases for fractional spiral-arm values and high-density shortfalls.
+
+## Suggested improvement order after the faithful comparison phase
+
+1. Decide and document the intended RNG compatibility target.
+2. Decide whether the minimum-distance rule should remain soft or become a hard guarantee.
+3. Make system-count guarantees explicit (exact count or documented shortfall).
+4. Fix and define fractional spiral-arm semantics.
+5. Correct probability thresholds only after agreeing whether percentages or current source behavior are authoritative.
+6. Decide whether disconnected travel-lane components are acceptable or whether an optional connectivity step is desired.
+7. Optimize placement and lane construction only after profiling representative 200–1,000-system maps.
+
+No item above has been silently changed as part of this audit unless explicitly marked as part of the test-window/UI work.
