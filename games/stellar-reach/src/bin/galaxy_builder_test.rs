@@ -372,15 +372,23 @@ impl eframe::App for GalaxyBuilderTestApp {
                     let Some(to) = galaxy.systems.get(lane.to_system as usize - 1) else {
                         continue;
                     };
+                    let (lane_width, lane_color) = if lane.is_backbone {
+                        (
+                            1.35_f32,
+                            egui::Color32::from_rgba_unmultiplied(110, 190, 245, 190),
+                        )
+                    } else {
+                        (
+                            0.65_f32,
+                            egui::Color32::from_rgba_unmultiplied(35, 100, 133, 85),
+                        )
+                    };
                     map_painter.line_segment(
                         [
                             to_screen(from.position.x, from.position.y),
                             to_screen(to.position.x, to.position.y),
                         ],
-                        egui::Stroke::new(
-                            0.7_f32,
-                            egui::Color32::from_rgba_unmultiplied(35, 100, 133, 105),
-                        ),
+                        egui::Stroke::new(lane_width, lane_color),
                     );
                 }
             }
