@@ -58,6 +58,7 @@ The Rust test branch now contains a first, explicitly separated improvement phas
 - It requires the requested number of systems. Placement retries reduce the target minimum spacing from at most the C++ 50-unit value down to a hard floor of 8 units. The generator returns the exact count or an explicit placement error; it never silently accepts a shortfall or bypasses the spacing predicate.
 - The effective minimum spacing is stored in the generated galaxy and displayed in the test window.
 - Spiral progress is sampled in randomized order within each arm, and arm spread grows with the requested population per arm to prevent dense arms from blocking fixed placement slots.
+- Spiral arm count is an integer (`u32`); the test UI exposes whole-number values from 1 to 6. This avoids the original C++ mismatch where a fractional arm setting was truncated for the loop but retained for angle division.
 - Original local nearest-neighbour lanes remain; a deterministic Prim minimum-spanning tree adds missing bidirectional backbone links so every system is reachable. Backbone lanes are highlighted separately and may exceed the original 150-unit local-lane limit.
 - Star-type, system-size and planet-type probabilities use exact 0–99 percentage buckets matching the documented distributions. The original C++ inclusive 0–100 off-by-one behavior is corrected; unrelated random ranges for counts, moons and cluster numbers are unchanged.
 
