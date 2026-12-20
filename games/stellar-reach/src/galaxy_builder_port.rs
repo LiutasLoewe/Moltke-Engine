@@ -1057,14 +1057,83 @@ mod tests {
     }
 
     #[test]
-    fn travel_lanes_use_the_source_distance_limit_and_unique_ids() {
+    fn local_travel_lanes_use_the_source_distance_limit_and_all_lane_ids_are_unique() {
         let galaxy =
             GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Spiral, 100)).unwrap();
         let mut lane_ids = BTreeSet::new();
         for lane in &galaxy.travel_lanes {
             assert!(lane_ids.insert(lane.id));
             assert_ne!(lane.from_system, lane.to_system);
-            assert!(lane.distance <= MAX_TRAVEL_LANE_DISTANCE);
+            if !lane.is_backbone {
+                assert!(lane.distance <= MAX_TRAVEL_LANE_DISTANCE);
+            }
+        }
+    }
+
+    #[test]
+    fn hyperlane_backbone_connects_every_system_bidirectionally() {
+        for shape in PortGalaxyShape::ALL {
+            let galaxy =
+                GalaxyBuilderPortGenerator::generate(parameters(shape, 200)).unwrap();
+            let system_count = galaxy.systems.len();
+            let mut adjacency = vec![Vec::new(); system_count];
+            let mut backbone_pairs = BTreeSet::new();
+
+            for lane in &galaxy.travel_lanes {
+                let from = lane.from_system as usize - 1;
+                let to = lane.to_system as usize - 1;
+                assert!(from < system_count);
+                assert!(to < system_count);
+                adjacency[from].push(to);
+
+                if lane.is_backbone {
+                    backbone_pairs.insert((from.min(to), from.max(to)));
+                }
+            }
+
+            assert_eq!(
+                backbone_pairs.len(),
+                system_count - 1,
+                "{} should have exactly N-1 backbone links",
+                shape.label()
+            );
+
+            for &(first, second) in &backbone_pairs {
+                assert!(
+                    galaxy.travel_lanes.iter().any(|lane| {
+                        lane.is_backbone
+                            && lane.from_system == first as u32 + 1
+                            && lane.to_system == second as u32 + 1
+                    }),
+                    "backbone edge must include forward direction"
+                );
+                assert!(
+                    galaxy.travel_lanes.iter().any(|lane| {
+                        lane.is_backbone
+                            && lane.from_system == second as u32 + 1
+                            && lane.to_system == first as u32 + 1
+                    }),
+                    "backbone edge must include reverse direction"
+                );
+            }
+
+            let mut visited = vec![false; system_count];
+            let mut pending = vec![0_usize];
+            visited[0] = true;
+            while let Some(current) = pending.pop() {
+                for &next in &adjacency[current] {
+                    if !visited[next] {
+                        visited[next] = true;
+                        pending.push(next);
+                    }
+                }
+            }
+
+            assert!(
+                visited.into_iter().all(|seen| seen),
+                "{} galaxy contains unreachable systems",
+                shape.label()
+            );
         }
     }
 }
