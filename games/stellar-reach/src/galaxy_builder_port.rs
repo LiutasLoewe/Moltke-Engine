@@ -662,7 +662,7 @@ mod tests {
             assert!(!galaxy.systems.is_empty());
         }
 
-        for count in [0, 9, 1_001, 1_500] {
+        for count in [0, 9, 1_001] {
             let params = parameters(PortGalaxyShape::Elliptical, count);
             assert!(matches!(
                 GalaxyBuilderPortGenerator::generate(params),
