@@ -12,7 +12,7 @@ use moltke_core::{
 pub const DEFAULT_SYSTEM_COUNT: usize = 80;
 pub const MIN_SYSTEM_COUNT: usize = 8;
 pub const MAX_SYSTEM_COUNT: usize = 1_500;
-pub const MIN_SYSTEM_SPACING: i64 = 24;
+pub const MIN_SYSTEM_SPACING: i64 = 40;
 pub const GALACTIC_CORE_EXCLUSION_RADIUS: i64 = 110;
 
 const MAX_PLACEMENT_ATTEMPTS: usize = 10_000;
@@ -730,15 +730,9 @@ fn cell_for(position: Position3) -> (i64, i64) {
     )
 }
 
-fn hexagonal_footprints_overlap(dx: i128, dy: i128) -> bool {
-    let dx = dx.abs() as f64;
-    let dy = dy.abs() as f64;
-    let radius = MIN_SYSTEM_SPACING as f64 * 0.5;
-    let sqrt_three = 3.0_f64.sqrt();
-
-    // Two flat-top hexagons overlap when their center offset lies inside
-    // the same hexagon with twice the selection radius.
-    dy < sqrt_three * radius && sqrt_three * dx + dy < 2.0 * sqrt_three * radius
+fn systems_too_close(dx: i128, dy: i128) -> bool {
+    let minimum_distance_squared = i128::from(MIN_SYSTEM_SPACING).pow(2);
+    dx.pow(2) + dy.pow(2) < minimum_distance_squared
 }
 
 fn position_is_clear(
@@ -756,7 +750,7 @@ fn position_is_clear(
                 let existing = positions[*index];
                 let dx = i128::from(position.x) - i128::from(existing.x);
                 let dy = i128::from(position.y) - i128::from(existing.y);
-                if hexagonal_footprints_overlap(dx, dy) {
+                if systems_too_close(dx, dy) {
                     return false;
                 }
             }
@@ -1264,8 +1258,8 @@ mod tests {
                     let dx = (left_position.x - right_position.x).abs();
                     let dy = (left_position.y - right_position.y).abs();
                     assert!(
-                        !hexagonal_footprints_overlap(i128::from(dx), i128::from(dy)),
-                        "{shape:?} has overlapping hexagonal selection areas at indexes {left_index} and {right_index}"
+                        !systems_too_close(i128::from(dx), i128::from(dy)),
+                        "{shape:?} has systems closer than the {MIN_SYSTEM_SPACING}-unit minimum at indexes {left_index} and {right_index}"
                     );
                     assert!(
                         position_is_outside_core(*left_position, galaxy.core_exclusion_radius()),
@@ -1348,12 +1342,12 @@ mod tests {
     }
 
     #[test]
-    fn hexagonal_selection_footprints_reject_overlaps_but_allow_edge_contact() {
-        assert!(hexagonal_footprints_overlap(0, 0));
-        assert!(hexagonal_footprints_overlap(23, 0));
-        assert!(!hexagonal_footprints_overlap(24, 0));
-        assert!(hexagonal_footprints_overlap(12, 20));
-        assert!(!hexagonal_footprints_overlap(12, 21));
+    fn minimum_system_spacing_rejects_too_close_centers() {
+        assert!(systems_too_close(0, 0));
+        assert!(systems_too_close(39, 0));
+        assert!(!systems_too_close(40, 0));
+        assert!(systems_too_close(24, 30));
+        assert!(!systems_too_close(24, 32));
     }
 
     #[test]

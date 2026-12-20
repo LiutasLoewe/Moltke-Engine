@@ -19,7 +19,7 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Galaxy shape is composed from reusable geometry components: disk, bulge, spiral arms, bar, ring, radial spokes and halo. Each component carries its own strength and geometric parameters; shape presets are compositions rather than independent hard-coded density functions.
 - A geometry-derived `GalaxyBounds` rectangle encloses the outermost component envelope. The galaxy camera fits this rectangle instead of estimating its size from whichever star happened to spawn furthest from the centre.
 - Density sampling evaluates the same component composition used to define the geometry, so the ring, spiral, bar and spoke structures describe actual placement regions rather than decorative labels.
-- Spatial sampling reserves a regular flat-top hexagonal placement footprint with a 24-unit point-to-point width for every system; generated footprints cannot overlap, and the exact requested system count is preserved from 8 to 1,500.
+- Spatial sampling enforces a 40-unit minimum center-to-center distance between systems. This physical clearance is independent of the screen-space selection hex, leaving room for future fleet, starbase and empire markers; the exact requested system count is preserved from 8 to 1,500.
 - A circular central exclusion zone with a 110-unit radius is kept clear for every galaxy shape; no star systems can spawn inside it.
 - Density-profile parameters (arm phase, pitch, width, axis ratio, bar angle and ring dimensions) vary deterministically by seed.
 - Star classes include main-sequence spectral families and rarer stellar remnants or exotic objects.
@@ -40,15 +40,55 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - The constellation/highway model is inspired by the documented Stellaris 2.1 galaxy-generation change: [official Distant Stars patch notes](https://store.steampowered.com/news/posts/?appids=281990&enddate=1527160382) describe highly connected star constellations separated by thinner highways.
 - Sparse local and global network construction is informed by spatial proximity graph concepts, including the [relative-neighborhood and Gabriel graph comparison](https://link.springer.com/content/pdf/10.1007/s10816-021-09529-3.pdf).
 - The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
-- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, was evaluated as a reference for Stellaris-style shape options and travel-lane presentation; no GalaxyBuilder source code is incorporated.
+- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, is translated in the isolated experimental module on the `stellar-reach-galaxy-test` branch. Its MIT notice is retained in `GALAXY_BUILDER_LICENSE.txt`; the production Stellar Reach generator is not used as a foundation and is not replaced.
 - The named galaxy-size ladder and minimum galaxy sizes for available shapes are informed by the [Stellaris Wiki galaxy settings reference](https://agentmystia.github.io/StellarisWiki/Console_Galaxy_settings.html). Stellar Reach uses its own "Very Large" label and retains a custom 1,500-system option.
 - System-view navigation is informed by the [Stellaris Wiki main interface reference](https://agentmystia.github.io/StellarisWiki/Main_interface.html), which documents system exits linked to neighboring hyperlanes.
+
+
+### Experimental GalaxyBuilder C++-to-Rust translation
+
+This branch contains a separate Rust translation of GalaxyBuilder's C++ generator. It deliberately does not call, extend or reuse Stellar Reach's production galaxy generation code. The translated generator retains the four shapes available in the original C++ project: Spiral, Elliptical, Ring and Cluster. It also translates the original star-type, system-size, planet and nearest-neighbour travel-lane generation routines.
+
+The documented GalaxyBuilder range is **10–1,000 systems**. The test application uses the five Stellaris galaxy-size presets (Tiny 200, Small 400, Medium 600, Large 800 and Huge 1,000) plus a Custom slider ranging from 10 to 1,000 systems. The presets change only the requested system count; they do not add galaxy algorithms that are absent from GalaxyBuilder.
+
+The C++ defaults are retained inside the generator API: 50 systems, 1,000 × 1,000 map dimensions, Spiral shape, two arms, 0.5 spiral tightness, 0.2 core radius and 0.8 edge radius. The test application's initial selection is Medium (600 systems), following the Stellaris size presets.
+
+The Rust test branch now contains a first, explicitly separated improvement phase beyond the C++ translation:
+
+- It requires the requested number of systems. Placement retries reduce the target minimum spacing from at most the C++ 50-unit value down to a hard floor of 8 units. The generator returns the exact count or an explicit placement error; it never silently accepts a shortfall or bypasses the spacing predicate.
+- The effective minimum spacing is stored in the generated galaxy and displayed in the test window.
+- Spiral progress is sampled in randomized order within each arm, and arm spread grows with the requested population per arm to prevent dense arms from blocking fixed placement slots.
+- Spiral arm count is an integer (`u32`); the test UI exposes whole-number values from 1 to 6. This avoids the original C++ mismatch where a fractional arm setting was truncated for the loop but retained for angle division.
+- Original local nearest-neighbour lanes remain; a deterministic Prim minimum-spanning tree adds missing bidirectional backbone links so every system is reachable. Backbone lanes are highlighted separately and may exceed the original 150-unit local-lane limit.
+- Star-type, system-size and planet-type probabilities use exact 0–99 percentage buckets matching the documented distributions. The original C++ inclusive 0–100 off-by-one behavior is corrected; unrelated random ranges for counts, moons and cluster numbers are unchanged.
+
+These algorithmic changes are experimental and isolated to this branch. The C++ source remains the reference for comparison. The C++ random engine is represented with Moltke's deterministic RNG, so the Rust port is seed-reproducible but is not expected to produce byte-for-byte identical coordinates for the same numeric seed.
+
+Run the standalone visual comparison application from the repository root:
+
+```sh
+cargo run -p stellar-reach --bin galaxy_builder_test
+```
+
+Run the translated generator tests:
+
+```sh
+cargo test -p stellar-reach galaxy_builder_port
+```
+
+The standalone test window uses a resizable layout with approximately one third of the width for generation settings and two thirds for the galaxy map. The settings include the four original generator shapes, Stellaris size presets, a 10–1,000 Custom slider, 500–5,000 galaxy dimensions, the original spiral/core/edge parameter ranges, seed input, and display toggles for local lanes, backbone lanes, system names and influence radii. The result panel displays the actual minimum system spacing. Generate Galaxy and Random Galaxy actions are available.
+
+The map keeps its aspect ratio, supports left-button drag to pan, pointer-centred mouse-wheel zoom (10%–500%), Reset view, system hover/click selection, and hiding/showing the settings panel. Backbone connections are drawn brighter and thicker than local links. The production Stellar Reach generator and its UI are not used by the experimental test generator. The original project's MIT notice is preserved in `GALAXY_BUILDER_LICENSE.txt`.
+
+
+
+See [GALAXY_BUILDER_PORT_AUDIT.md](GALAXY_BUILDER_PORT_AUDIT.md) for a feature-by-feature translation audit, the remaining unported application features, seed compatibility differences, source-code limitations and the recommended next tests.
 
 ### Galaxy map and navigation
 
 - The galaxy map fits the complete geometry-derived rectangular bounds with a small edge margin. World-to-screen coordinates are offset from the bounds centre, keeping the current centred layouts aligned with the geometry envelope.
 - The background uses a sparse deterministic starfield. Elliptical galaxies get a diffuse oval nebula, while spiral arms, bars, rings and radial spokes are drawn as separate structures using the same seed-derived geometry parameters as the generated systems.
-- Only the selected or hovered system shows its flat-top hexagonal outline. The marker has a minimum 17-pixel screen width at full-galaxy zoom and scales up with camera zoom, leaving room for future system-level fleet and station indicators.
+- Only the selected or hovered system shows its flat-top hexagonal outline. Its screen-space radius is clamped between 10 and 14 pixels: it stays compact when zoomed out and stops growing after reaching its readable close-up size. The hex size is independent of the 40-unit system-center spacing.
 - Hyperlanes use a two-pass teal glow; star classes and empire ownership remain visually distinct.
 - Mouse-wheel zoom is centered on the pointer, and the map supports left- or middle-button panning.
 - A single click selects a star system; a double-click or Enter opens its dedicated system view.
