@@ -336,29 +336,23 @@ fn generate_spiral_galaxy(
     let minimum_radius = maximum_radius * parameters.core_radius;
 
     let mut positions = Vec::with_capacity(parameters.system_count);
-    let mut systems_generated = 0_usize;
-    let max_attempts = parameters.system_count * MAX_ATTEMPT_MULTIPLIER;
-    let mut attempts = 0_usize;
-
     let spiral_arm_count = parameters.spiral_arms as usize;
     let systems_per_arm = parameters.system_count / spiral_arm_count;
     let remaining_systems = parameters.system_count % spiral_arm_count;
 
     for arm in 0..spiral_arm_count {
-        if systems_generated >= parameters.system_count {
-            break;
-        }
         let systems_in_this_arm = systems_per_arm + if arm < remaining_systems { 1 } else { 0 };
-        let mut system_in_arm = 0_usize;
+        let mut systems_generated_in_arm = 0_usize;
+        let mut attempts = 0_usize;
+        let max_attempts = systems_in_this_arm * MAX_ATTEMPT_MULTIPLIER;
 
-        while system_in_arm < systems_in_this_arm
-            && attempts < max_attempts
-            && systems_generated < parameters.system_count
-        {
+        while systems_generated_in_arm < systems_in_this_arm && attempts < max_attempts {
+            // Randomize the order along each arm. Sequential placement can block
+            // later fixed progress slots before the full arm has been populated.
             let arm_progress = if systems_in_this_arm == 1 {
                 0.5
             } else {
-                system_in_arm as f64 / (systems_in_this_arm - 1) as f64
+                random_unit(rng)
             };
             let radius =
                 minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
@@ -377,13 +371,13 @@ fn generate_spiral_galaxy(
                 && is_valid_system_position(&positions, position, minimum_distance)
             {
                 positions.push(position);
-                systems_generated += 1;
-                system_in_arm += 1;
+                systems_generated_in_arm += 1;
             }
 
             attempts += 1;
         }
-        if attempts >= max_attempts {
+
+        if systems_generated_in_arm < systems_in_this_arm {
             break;
         }
     }
