@@ -67,7 +67,7 @@ Run the translated generator tests:
 cargo test -p stellar-reach galaxy_builder_port
 ```
 
-The test window exposes the four original generator shapes, Stellaris size presets, a 10–1,000 Custom slider, original spiral controls, seed input and travel-lane/system-name display toggles. The production Stellar Reach generator and its UI remain unchanged. The original project's MIT notice is preserved in `GALAXY_BUILDER_LICENSE.txt`.
+The test window exposes the four original generator shapes, Stellaris size presets, a 10–1,000 Custom slider, original spiral controls, seed input and travel-lane/system-name display toggles. The map canvas supports left-button drag to pan, mouse-wheel zoom (20%–800%), a Reset view control, and hiding/showing the settings panel to maximize map space. The pan and zoom state persists while the UI redraws. The production Stellar Reach generator and its UI remain unchanged. The original project's MIT notice is preserved in `GALAXY_BUILDER_LICENSE.txt`.
 
 ### Galaxy map and navigation
 
