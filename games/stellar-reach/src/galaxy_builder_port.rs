@@ -281,7 +281,7 @@ fn generate_spiral_galaxy(
         if systems_generated >= parameters.system_count {
             break;
         }
-        let systems_in_this_arm = systems_per_arm + usize::from(arm < remaining_systems);
+        let systems_in_this_arm = systems_per_arm + if arm < remaining_systems { 1 } else { 0 };
         let mut system_in_arm = 0_usize;
 
         while system_in_arm < systems_in_this_arm
@@ -712,9 +712,9 @@ mod tests {
 
     #[test]
     fn source_distance_rules_are_used() {
-        let mut params = parameters(PortGalaxyShape::Elliptical, 100);
-        params.width = 2_000.0;
-        params.height = 2_000.0;
+        let mut params = parameters(PortGalaxyShape::Elliptical, 30);
+        params.width = 10_000.0;
+        params.height = 10_000.0;
         let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
         for first in 0..galaxy.systems.len() {
             for second in first + 1..galaxy.systems.len() {
@@ -723,11 +723,7 @@ mod tests {
                 let dx = a.x - b.x;
                 let dy = a.y - b.y;
                 let distance = (dx * dx + dy * dy).sqrt();
-                // The C++ generator deliberately relaxes this rule after its
-                // retry threshold; test the ordinary, accepted subset separately.
-                if distance < MIN_SYSTEM_DISTANCE {
-                    assert!(galaxy.systems.len() >= 90);
-                }
+                assert!(distance >= MIN_SYSTEM_DISTANCE, "unexpected overlap at low density");
             }
         }
     }
