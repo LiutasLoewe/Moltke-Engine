@@ -263,7 +263,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                             to_screen(to.position.x, to.position.y),
                         ],
                         egui::Stroke::new(
-                            0.7,
+                            0.7_f32,
                             egui::Color32::from_rgba_unmultiplied(35, 100, 133, 105),
                         ),
                     );
