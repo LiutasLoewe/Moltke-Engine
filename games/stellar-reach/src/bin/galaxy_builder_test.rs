@@ -107,12 +107,6 @@ impl GalaxyBuilderTestApp {
         }
     }
 
-    fn set_size_preset(&mut self, preset: GalaxySizePreset) {
-        self.size_preset = preset;
-        if let Some(count) = preset.system_count() {
-            self.parameters.system_count = count;
-        }
-    }
 }
 
 impl eframe::App for GalaxyBuilderTestApp {
@@ -131,14 +125,12 @@ impl eframe::App for GalaxyBuilderTestApp {
                     .show_ui(ui, |ui| {
                         for preset in GalaxySizePreset::ALL {
                             if ui
-                                .selectable_value(
-                                    &mut self.size_preset,
-                                    preset,
-                                    preset.label(),
-                                )
+                                .selectable_value(&mut self.size_preset, preset, preset.label())
                                 .changed()
                             {
-                                self.set_size_preset(preset);
+                                if let Some(count) = preset.system_count() {
+                                    self.parameters.system_count = count;
+                                }
                             }
                         }
                     });
