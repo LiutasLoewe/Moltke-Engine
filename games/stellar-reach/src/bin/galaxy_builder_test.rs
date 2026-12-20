@@ -124,14 +124,17 @@ impl GalaxyBuilderTestApp {
 impl eframe::App for GalaxyBuilderTestApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         if self.show_controls {
-            let viewport_width = context.screen_rect().width();
-            let default_panel_width = (viewport_width / 3.0).clamp(280.0, 620.0);
-            egui::SidePanel::left("galaxy-builder-one-third-settings")
-                .resizable(true)
-                .default_width(default_panel_width)
+            // SidePanel::default_width only applies on first creation and can be
+            // overridden by egui's remembered resizable width. exact_width is
+            // applied every frame, so the settings pane always remains one third
+            // of the current viewport and the CentralPanel receives the rest.
+            let sidebar_width = context.screen_rect().width() / 3.0;
+            egui::SidePanel::left("galaxy-builder-settings-exact-third-v2")
+                .exact_width(sidebar_width)
+                .resizable(false)
                 .show(context, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.heading("GalaxyBuilder Rust port");
+                        ui.heading("Generation settings · 1/3");
                         ui.label("Faithful C++ generator translation · isolated test");
                         ui.separator();
 
@@ -280,6 +283,7 @@ impl eframe::App for GalaxyBuilderTestApp {
 
         egui::CentralPanel::default().show(context, |ui| {
             ui.horizontal(|ui| {
+                ui.strong("Galaxy map · 2/3");
                 if self.show_controls {
                     if ui.button("Hide settings").clicked() {
                         self.show_controls = false;
