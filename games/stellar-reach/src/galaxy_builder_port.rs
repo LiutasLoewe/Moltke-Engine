@@ -48,7 +48,7 @@ pub struct PortGenerationParameters {
     pub shape: PortGalaxyShape,
     pub width: f64,
     pub height: f64,
-    pub spiral_arms: u32,
+    pub spiral_arms: f64,
     pub spiral_tightness: f64,
     pub core_radius: f64,
     pub edge_radius: f64,
@@ -63,7 +63,7 @@ impl Default for PortGenerationParameters {
             shape: PortGalaxyShape::Spiral,
             width: DEFAULT_GALAXY_WIDTH,
             height: DEFAULT_GALAXY_HEIGHT,
-            spiral_arms: 2,
+            spiral_arms: 2.0,
             spiral_tightness: 0.5,
             core_radius: 0.2,
             edge_radius: 0.8,
@@ -162,7 +162,9 @@ impl fmt::Display for PortGenerationError {
                 formatter,
                 "system count {count} is outside {MIN_SYSTEM_COUNT}..={MAX_SYSTEM_COUNT}"
             ),
-            Self::InvalidParameter(name) => write!(formatter, "invalid generation parameter: {name}"),
+            Self::InvalidParameter(name) => {
+                write!(formatter, "invalid generation parameter: {name}")
+            },
         }
     }
 }
@@ -236,7 +238,7 @@ fn validate_parameters(
     {
         return Err(PortGenerationError::InvalidParameter("width/height"));
     }
-    if parameters.spiral_arms == 0 {
+    if !parameters.spiral_arms.is_finite() || parameters.spiral_arms < 1.0 {
         return Err(PortGenerationError::InvalidParameter("spiral_arms"));
     }
     if !parameters.spiral_tightness.is_finite()
@@ -274,10 +276,11 @@ fn generate_spiral_galaxy(
     let max_attempts = parameters.system_count * MAX_ATTEMPT_MULTIPLIER;
     let mut attempts = 0_usize;
 
-    let systems_per_arm = parameters.system_count / parameters.spiral_arms as usize;
-    let remaining_systems = parameters.system_count % parameters.spiral_arms as usize;
+    let spiral_arm_count = parameters.spiral_arms as usize;
+    let systems_per_arm = parameters.system_count / spiral_arm_count;
+    let remaining_systems = parameters.system_count % spiral_arm_count;
 
-    for arm in 0..parameters.spiral_arms as usize {
+    for arm in 0..spiral_arm_count {
         if systems_generated >= parameters.system_count {
             break;
         }
@@ -295,7 +298,7 @@ fn generate_spiral_galaxy(
             };
             let radius = minimum_radius
                 + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
-            let base_angle = TAU * arm as f64 / parameters.spiral_arms as f64;
+            let base_angle = TAU * arm as f64 / parameters.spiral_arms;
             let spiral_angle =
                 base_angle + arm_progress * parameters.spiral_tightness * TAU;
             let random_angle_offset = (random_unit(rng) - 0.5) * 0.2;
@@ -678,7 +681,7 @@ mod tests {
         assert_eq!(params.width, 1_000.0);
         assert_eq!(params.height, 1_000.0);
         assert_eq!(params.shape, PortGalaxyShape::Spiral);
-        assert_eq!(params.spiral_arms, 2);
+        assert_eq!(params.spiral_arms, 2.0);
         assert_eq!(params.spiral_tightness, 0.5);
         assert_eq!(params.core_radius, 0.2);
         assert_eq!(params.edge_radius, 0.8);
