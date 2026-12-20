@@ -1073,8 +1073,7 @@ mod tests {
     #[test]
     fn hyperlane_backbone_connects_every_system_bidirectionally() {
         for shape in PortGalaxyShape::ALL {
-            let galaxy =
-                GalaxyBuilderPortGenerator::generate(parameters(shape, 200)).unwrap();
+            let galaxy = GalaxyBuilderPortGenerator::generate(parameters(shape, 200)).unwrap();
             let system_count = galaxy.systems.len();
             let mut adjacency = vec![Vec::new(); system_count];
             let mut backbone_pairs = BTreeSet::new();
