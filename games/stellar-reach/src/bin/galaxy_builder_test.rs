@@ -267,6 +267,10 @@ impl eframe::App for GalaxyBuilderTestApp {
                                     .sum::<usize>()
                             ));
                             ui.monospace(format!("Travel lanes: {}", galaxy.travel_lanes.len()));
+                            ui.monospace(format!(
+                                "Minimum spacing: {:.1}",
+                                galaxy.effective_min_system_distance
+                            ));
                         }
 
                         ui.separator();
