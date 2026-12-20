@@ -198,8 +198,7 @@ impl eframe::App for GalaxyBuilderTestApp {
 
                         if self.parameters.shape == PortGalaxyShape::Spiral {
                             ui.add(
-                                egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=6.0)
-                                    .step_by(0.5)
+                                egui::Slider::new(&mut self.parameters.spiral_arms, 1..=6)
                                     .text("Spiral arms"),
                             );
                             ui.add(
