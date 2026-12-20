@@ -51,7 +51,7 @@ pub struct PortGenerationParameters {
     pub shape: PortGalaxyShape,
     pub width: f64,
     pub height: f64,
-    pub spiral_arms: f64,
+    pub spiral_arms: u32,
     pub spiral_tightness: f64,
     pub core_radius: f64,
     pub edge_radius: f64,
@@ -66,7 +66,7 @@ impl Default for PortGenerationParameters {
             shape: PortGalaxyShape::Spiral,
             width: DEFAULT_GALAXY_WIDTH,
             height: DEFAULT_GALAXY_HEIGHT,
-            spiral_arms: 2.0,
+            spiral_arms: 2,
             spiral_tightness: 0.5,
             core_radius: 0.2,
             edge_radius: 0.8,
@@ -260,7 +260,7 @@ fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortG
     {
         return Err(PortGenerationError::InvalidParameter("width/height"));
     }
-    if !parameters.spiral_arms.is_finite() || parameters.spiral_arms < 1.0 {
+    if parameters.spiral_arms == 0 {
         return Err(PortGenerationError::InvalidParameter("spiral_arms"));
     }
     if !parameters.spiral_tightness.is_finite()
@@ -357,7 +357,7 @@ fn generate_spiral_galaxy(
             };
             let radius =
                 minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
-            let base_angle = TAU * arm as f64 / parameters.spiral_arms;
+            let base_angle = TAU * arm as f64 / spiral_arm_count as f64;
             let spiral_angle = base_angle + arm_progress * parameters.spiral_tightness * TAU;
             let random_angle_offset = (random_unit(rng) - 0.5) * 0.2 * arm_density_scale;
             let random_radius_offset =
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(params.width, 1_000.0);
         assert_eq!(params.height, 1_000.0);
         assert_eq!(params.shape, PortGalaxyShape::Spiral);
-        assert_eq!(params.spiral_arms, 2.0);
+        assert_eq!(params.spiral_arms, 2);
         assert_eq!(params.spiral_tightness, 0.5);
         assert_eq!(params.core_radius, 0.2);
         assert_eq!(params.edge_radius, 0.8);
@@ -941,12 +941,12 @@ mod tests {
     #[test]
     fn original_spiral_controls_change_the_distribution() {
         let mut two_arms = parameters(PortGalaxyShape::Spiral, 100);
-        two_arms.spiral_arms = 2.0;
+        two_arms.spiral_arms = 2;
         two_arms.spiral_tightness = 0.5;
         let galaxy_two_arms = GalaxyBuilderPortGenerator::generate(two_arms).unwrap();
 
         let mut four_arms = two_arms;
-        four_arms.spiral_arms = 4.0;
+        four_arms.spiral_arms = 4;
         let galaxy_four_arms = GalaxyBuilderPortGenerator::generate(four_arms).unwrap();
 
         let positions_differ = galaxy_two_arms
