@@ -575,7 +575,7 @@ fn generate_planets(
         let moons = if size > 1.5 {
             (size * (1.0 + random_unit(rng))) as u32
         } else if size > 0.8 {
-            (random_int_0_100(rng) % 3) as u32
+            random_int_0_100(rng) % 3
         } else {
             0
         };
