@@ -3,6 +3,9 @@ mod empires;
 mod galaxy;
 mod galaxy_density;
 mod galaxy_geometry;
+
+/// Experimental Rust port of the standalone GalaxyBuilder generator.
+pub mod galaxy_builder_port;
 mod session;
 
 pub use app::StellarReachApp;

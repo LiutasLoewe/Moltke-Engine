@@ -1,0 +1,757 @@
+//! Experimental Rust translation of GalaxyBuilder's C++ galaxy generator.
+//! Source: https://github.com/guilhermehenschel/GalaxyBuilder
+//! Copyright (c) 2025 Galaxy Builder Team. See GALAXY_BUILDER_LICENSE.txt.
+//!
+//! This module intentionally does not reuse Stellar Reach's production galaxy
+//! generator. Its algorithms and documented generation limits are kept separate
+//! so the C++ implementation can be compared before any later improvements.
+
+use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use moltke_core::DeterministicRng;
+
+const TAU: f64 = std::f64::consts::TAU;
+const MIN_SYSTEM_DISTANCE: f64 = 50.0;
+const MAX_TRAVEL_LANE_DISTANCE: f64 = 150.0;
+const DEFAULT_GALAXY_WIDTH: f64 = 1_000.0;
+const DEFAULT_GALAXY_HEIGHT: f64 = 1_000.0;
+const MAX_ATTEMPT_MULTIPLIER: usize = 10;
+
+pub const MIN_SYSTEM_COUNT: usize = 10;
+pub const MAX_SYSTEM_COUNT: usize = 1_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PortGalaxyShape {
+    Spiral,
+    Elliptical,
+    Ring,
+    Cluster,
+}
+
+impl PortGalaxyShape {
+    pub const ALL: [Self; 4] = [Self::Spiral, Self::Elliptical, Self::Ring, Self::Cluster];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Spiral => "Spiral",
+            Self::Elliptical => "Elliptical",
+            Self::Ring => "Ring",
+            Self::Cluster => "Cluster",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortGenerationParameters {
+    pub system_count: usize,
+    pub shape: PortGalaxyShape,
+    pub width: f64,
+    pub height: f64,
+    pub spiral_arms: f64,
+    pub spiral_tightness: f64,
+    pub core_radius: f64,
+    pub edge_radius: f64,
+    /// Zero requests a new seed, as in the original C++ generator.
+    pub seed: u64,
+}
+
+impl Default for PortGenerationParameters {
+    fn default() -> Self {
+        Self {
+            system_count: 50,
+            shape: PortGalaxyShape::Spiral,
+            width: DEFAULT_GALAXY_WIDTH,
+            height: DEFAULT_GALAXY_HEIGHT,
+            spiral_arms: 2.0,
+            spiral_tightness: 0.5,
+            core_radius: 0.2,
+            edge_radius: 0.8,
+            seed: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortPosition {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PortStarType {
+    RedDwarf,
+    YellowStar,
+    BlueStar,
+    WhiteDwarf,
+    RedGiant,
+    NeutronStar,
+    BlackHole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PortSystemSize {
+    Small,
+    Medium,
+    Large,
+    Huge,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PortPlanetType {
+    Rocky,
+    GasGiant,
+    IceGiant,
+    Desert,
+    Ocean,
+    Frozen,
+    Volcanic,
+    Toxic,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortPlanet {
+    pub name: String,
+    pub planet_type: PortPlanetType,
+    pub size: f64,
+    pub mass: f64,
+    pub number_of_moons: u32,
+    pub orbital_radius: f64,
+    pub maximum_temperature: f64,
+    pub minimum_temperature: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortStarSystem {
+    pub id: u32,
+    pub name: String,
+    pub position: PortPosition,
+    pub star_type: PortStarType,
+    pub size: PortSystemSize,
+    pub planets: Vec<PortPlanet>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortTravelLane {
+    pub id: u32,
+    pub from_system: u32,
+    pub to_system: u32,
+    pub distance: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortGalaxy {
+    pub seed: u64,
+    pub width: f64,
+    pub height: f64,
+    pub parameters: PortGenerationParameters,
+    pub systems: Vec<PortStarSystem>,
+    pub travel_lanes: Vec<PortTravelLane>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PortGenerationError {
+    InvalidSystemCount(usize),
+    InvalidParameter(&'static str),
+}
+
+impl fmt::Display for PortGenerationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSystemCount(count) => write!(
+                formatter,
+                "system count {count} is outside {MIN_SYSTEM_COUNT}..={MAX_SYSTEM_COUNT}"
+            ),
+            Self::InvalidParameter(name) => {
+                write!(formatter, "invalid generation parameter: {name}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PortGenerationError {}
+
+/// Standalone translation of GalaxyBuilder's C++ GalaxyGenerator.
+pub struct GalaxyBuilderPortGenerator;
+
+impl GalaxyBuilderPortGenerator {
+    pub fn generate(
+        mut parameters: PortGenerationParameters,
+    ) -> Result<PortGalaxy, PortGenerationError> {
+        validate_parameters(parameters)?;
+
+        let seed = if parameters.seed == 0 {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos() as u64
+        } else {
+            parameters.seed
+        };
+        parameters.seed = seed;
+
+        let mut rng = DeterministicRng::seeded(seed);
+        let positions = generate_system_positions(&mut rng, parameters);
+        let mut systems = Vec::with_capacity(positions.len());
+
+        for (index, position) in positions.into_iter().enumerate() {
+            let id = u32::try_from(index + 1)
+                .map_err(|_| PortGenerationError::InvalidParameter("system_count"))?;
+            let name = format!("System_{id}");
+            let star_type = generate_random_star_type(&mut rng);
+            let system_size = generate_random_system_size(&mut rng);
+            let planets = generate_planets(&mut rng, &name, system_size);
+
+            systems.push(PortStarSystem {
+                id,
+                name,
+                position,
+                star_type,
+                size: system_size,
+                planets,
+            });
+        }
+
+        let travel_lanes = connect_nearest_systems(&mut rng, &systems);
+
+        Ok(PortGalaxy {
+            seed,
+            width: parameters.width,
+            height: parameters.height,
+            parameters,
+            systems,
+            travel_lanes,
+        })
+    }
+}
+
+fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortGenerationError> {
+    if !(MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT).contains(&parameters.system_count) {
+        return Err(PortGenerationError::InvalidSystemCount(
+            parameters.system_count,
+        ));
+    }
+    if !parameters.width.is_finite()
+        || !parameters.height.is_finite()
+        || parameters.width <= 0.0
+        || parameters.height <= 0.0
+    {
+        return Err(PortGenerationError::InvalidParameter("width/height"));
+    }
+    if !parameters.spiral_arms.is_finite() || parameters.spiral_arms < 1.0 {
+        return Err(PortGenerationError::InvalidParameter("spiral_arms"));
+    }
+    if !parameters.spiral_tightness.is_finite()
+        || !parameters.core_radius.is_finite()
+        || !parameters.edge_radius.is_finite()
+    {
+        return Err(PortGenerationError::InvalidParameter(
+            "spiral/core/edge parameters",
+        ));
+    }
+    Ok(())
+}
+
+fn generate_system_positions(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+) -> Vec<PortPosition> {
+    match parameters.shape {
+        PortGalaxyShape::Spiral => generate_spiral_galaxy(rng, parameters),
+        PortGalaxyShape::Elliptical => generate_elliptical_galaxy(rng, parameters),
+        PortGalaxyShape::Ring => generate_ring_galaxy(rng, parameters),
+        PortGalaxyShape::Cluster => generate_cluster_galaxy(rng, parameters),
+    }
+}
+
+fn generate_spiral_galaxy(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+) -> Vec<PortPosition> {
+    let center_x = parameters.width / 2.0;
+    let center_y = parameters.height / 2.0;
+    let maximum_radius = parameters.width.min(parameters.height) / 2.0 * parameters.edge_radius;
+    let minimum_radius = maximum_radius * parameters.core_radius;
+
+    let mut positions = Vec::with_capacity(parameters.system_count);
+    let mut systems_generated = 0_usize;
+    let max_attempts = parameters.system_count * MAX_ATTEMPT_MULTIPLIER;
+    let mut attempts = 0_usize;
+
+    let spiral_arm_count = parameters.spiral_arms as usize;
+    let systems_per_arm = parameters.system_count / spiral_arm_count;
+    let remaining_systems = parameters.system_count % spiral_arm_count;
+
+    for arm in 0..spiral_arm_count {
+        if systems_generated >= parameters.system_count {
+            break;
+        }
+        let systems_in_this_arm = systems_per_arm + if arm < remaining_systems { 1 } else { 0 };
+        let mut system_in_arm = 0_usize;
+
+        while system_in_arm < systems_in_this_arm
+            && attempts < max_attempts
+            && systems_generated < parameters.system_count
+        {
+            let arm_progress = if systems_in_this_arm == 1 {
+                0.5
+            } else {
+                system_in_arm as f64 / (systems_in_this_arm - 1) as f64
+            };
+            let radius =
+                minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
+            let base_angle = TAU * arm as f64 / parameters.spiral_arms;
+            let spiral_angle = base_angle + arm_progress * parameters.spiral_tightness * TAU;
+            let random_angle_offset = (random_unit(rng) - 0.5) * 0.2;
+            let random_radius_offset = (random_unit(rng) - 0.5) * (maximum_radius * 0.05);
+            let final_angle = spiral_angle + random_angle_offset;
+            let final_radius = radius + random_radius_offset;
+            let position = PortPosition {
+                x: center_x + final_radius * final_angle.cos(),
+                y: center_y + final_radius * final_angle.sin(),
+            };
+
+            if is_in_bounds(position, parameters)
+                && (is_valid_system_position(&positions, position)
+                    || attempts > parameters.system_count * 3)
+            {
+                positions.push(position);
+                systems_generated += 1;
+                system_in_arm += 1;
+            }
+
+            attempts += 1;
+        }
+        if attempts >= max_attempts {
+            break;
+        }
+    }
+
+    positions
+}
+
+fn generate_elliptical_galaxy(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+) -> Vec<PortPosition> {
+    let center_x = parameters.width / 2.0;
+    let center_y = parameters.height / 2.0;
+    let maximum_radius_x = parameters.width / 2.0 * parameters.edge_radius;
+    let maximum_radius_y = parameters.height / 2.0 * parameters.edge_radius * 0.6;
+
+    let mut positions = Vec::with_capacity(parameters.system_count);
+    let mut attempts = 0_usize;
+    let max_attempts = parameters.system_count * MAX_ATTEMPT_MULTIPLIER;
+
+    while positions.len() < parameters.system_count && attempts < max_attempts {
+        let angle = random_unit(rng) * TAU;
+        let radius_fraction = random_unit(rng).sqrt();
+        let position = PortPosition {
+            x: center_x + radius_fraction * maximum_radius_x * angle.cos(),
+            y: center_y + radius_fraction * maximum_radius_y * angle.sin(),
+        };
+
+        if is_in_bounds(position, parameters)
+            && (is_valid_system_position(&positions, position)
+                || attempts > parameters.system_count * 5)
+        {
+            positions.push(position);
+        }
+        attempts += 1;
+    }
+
+    positions
+}
+
+fn generate_ring_galaxy(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+) -> Vec<PortPosition> {
+    let center_x = parameters.width / 2.0;
+    let center_y = parameters.height / 2.0;
+    let minimum_dimension = parameters.width.min(parameters.height);
+    let inner_radius = minimum_dimension / 2.0 * 0.3;
+    let outer_radius = minimum_dimension / 2.0 * parameters.edge_radius;
+
+    let mut positions = Vec::with_capacity(parameters.system_count);
+    let mut attempts = 0_usize;
+    let max_attempts = parameters.system_count * MAX_ATTEMPT_MULTIPLIER;
+
+    while positions.len() < parameters.system_count && attempts < max_attempts {
+        let angle = random_unit(rng) * TAU;
+        let radius = inner_radius + (outer_radius - inner_radius) * random_unit(rng);
+        let position = PortPosition {
+            x: center_x + radius * angle.cos(),
+            y: center_y + radius * angle.sin(),
+        };
+
+        if is_in_bounds(position, parameters)
+            && (is_valid_system_position(&positions, position)
+                || attempts > parameters.system_count * 5)
+        {
+            positions.push(position);
+        }
+        attempts += 1;
+    }
+
+    positions
+}
+
+fn generate_cluster_galaxy(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+) -> Vec<PortPosition> {
+    let number_of_clusters = 3 + (random_int_0_100(rng) % 4) as usize;
+    let systems_per_cluster = parameters.system_count.div_ceil(number_of_clusters);
+    let mut positions = Vec::with_capacity(parameters.system_count);
+    let mut total_systems_generated = 0_usize;
+
+    for _cluster in 0..number_of_clusters {
+        if total_systems_generated >= parameters.system_count {
+            break;
+        }
+        let cluster_x = random_unit(rng) * parameters.width;
+        let cluster_y = random_unit(rng) * parameters.height;
+        let cluster_radius = 50.0 + random_unit(rng) * 100.0;
+        let systems_in_this_cluster =
+            systems_per_cluster.min(parameters.system_count - total_systems_generated);
+        let mut systems_generated = 0_usize;
+        let max_attempts = systems_in_this_cluster * MAX_ATTEMPT_MULTIPLIER;
+        let mut attempts = 0_usize;
+
+        while systems_generated < systems_in_this_cluster && attempts < max_attempts {
+            let angle = random_unit(rng) * TAU;
+            // Keep the original C++ distribution: radius is uniform, not sqrt-uniform.
+            let radius = random_unit(rng) * cluster_radius;
+            let position = PortPosition {
+                x: cluster_x + radius * angle.cos(),
+                y: cluster_y + radius * angle.sin(),
+            };
+
+            if is_in_bounds(position, parameters)
+                && (is_valid_system_position(&positions, position)
+                    || attempts > systems_in_this_cluster * 5)
+            {
+                positions.push(position);
+                systems_generated += 1;
+                total_systems_generated += 1;
+            }
+            attempts += 1;
+        }
+    }
+
+    positions
+}
+
+fn is_in_bounds(position: PortPosition, parameters: PortGenerationParameters) -> bool {
+    position.x >= 0.0
+        && position.x < parameters.width
+        && position.y >= 0.0
+        && position.y < parameters.height
+}
+
+fn is_valid_system_position(positions: &[PortPosition], candidate: PortPosition) -> bool {
+    positions.iter().all(|existing| {
+        let dx = existing.x - candidate.x;
+        let dy = existing.y - candidate.y;
+        (dx * dx + dy * dy).sqrt() >= MIN_SYSTEM_DISTANCE
+    })
+}
+
+fn connect_nearest_systems(
+    rng: &mut DeterministicRng,
+    systems: &[PortStarSystem],
+) -> Vec<PortTravelLane> {
+    let mut lanes = Vec::new();
+    let mut next_lane_id = 1_u32;
+
+    for (index, system) in systems.iter().enumerate() {
+        let mut distances = Vec::new();
+
+        for (other_index, other) in systems.iter().enumerate() {
+            if index == other_index {
+                continue;
+            }
+            let dx = system.position.x - other.position.x;
+            let dy = system.position.y - other.position.y;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance <= MAX_TRAVEL_LANE_DISTANCE {
+                distances.push((distance, other_index));
+            }
+        }
+
+        distances.sort_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        let connections_to_make = distances
+            .len()
+            .min(2 + (random_int_0_100(rng) % 3) as usize);
+
+        // Deliberately preserve the original behavior: the other endpoint may
+        // independently add the reverse lane with a different lane ID.
+        for (distance, other_index) in distances.into_iter().take(connections_to_make) {
+            lanes.push(PortTravelLane {
+                id: next_lane_id,
+                from_system: system.id,
+                to_system: systems[other_index].id,
+                distance,
+            });
+            next_lane_id += 1;
+        }
+    }
+
+    lanes
+}
+
+fn generate_random_star_type(rng: &mut DeterministicRng) -> PortStarType {
+    match random_int_0_100(rng) {
+        0..50 => PortStarType::RedDwarf,
+        50..75 => PortStarType::YellowStar,
+        75..85 => PortStarType::BlueStar,
+        85..92 => PortStarType::WhiteDwarf,
+        92..97 => PortStarType::RedGiant,
+        97..99 => PortStarType::NeutronStar,
+        _ => PortStarType::BlackHole,
+    }
+}
+
+fn generate_random_system_size(rng: &mut DeterministicRng) -> PortSystemSize {
+    match random_int_0_100(rng) {
+        0..40 => PortSystemSize::Small,
+        40..75 => PortSystemSize::Medium,
+        75..95 => PortSystemSize::Large,
+        _ => PortSystemSize::Huge,
+    }
+}
+
+fn generate_random_planet_type(rng: &mut DeterministicRng) -> PortPlanetType {
+    match random_int_0_100(rng) {
+        0..35 => PortPlanetType::Rocky,
+        35..50 => PortPlanetType::Desert,
+        50..65 => PortPlanetType::Ocean,
+        65..75 => PortPlanetType::Frozen,
+        75..85 => PortPlanetType::GasGiant,
+        85..92 => PortPlanetType::IceGiant,
+        92..97 => PortPlanetType::Volcanic,
+        _ => PortPlanetType::Toxic,
+    }
+}
+
+fn generate_planets(
+    rng: &mut DeterministicRng,
+    system_name: &str,
+    system_size: PortSystemSize,
+) -> Vec<PortPlanet> {
+    let (base_planet_count, max_variation) = match system_size {
+        PortSystemSize::Small => (1_usize, 2_usize),
+        PortSystemSize::Medium => (3, 3),
+        PortSystemSize::Large => (5, 4),
+        PortSystemSize::Huge => (7, 5),
+    };
+    let planet_count = base_planet_count + (random_int_0_100(rng) as usize % (max_variation + 1));
+    let roman_numerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    let mut planets = Vec::with_capacity(planet_count);
+
+    for index in 0..planet_count {
+        let planet_type = generate_random_planet_type(rng);
+        let mut size = 0.3 + random_unit(rng) * 2.0;
+        let mut mass = size * size * (0.8 + random_unit(rng) * 0.4);
+        let orbital_radius = 0.3 + index as f64 * 0.7 + random_unit(rng) * 0.5;
+
+        match planet_type {
+            PortPlanetType::GasGiant => {
+                size *= 3.0 + random_unit(rng) * 2.0;
+                mass *= 10.0 + random_unit(rng) * 50.0;
+            }
+            PortPlanetType::IceGiant => {
+                size *= 2.0 + random_unit(rng) * 1.5;
+                mass *= 5.0 + random_unit(rng) * 10.0;
+            }
+            _ => {}
+        }
+
+        let moons = if size > 1.5 {
+            (size * (1.0 + random_unit(rng))) as u32
+        } else if size > 0.8 {
+            random_int_0_100(rng) % 3
+        } else {
+            0
+        };
+
+        let base_temperature = 300.0 / orbital_radius.sqrt();
+        let temperature_variation = 20.0 + random_unit(rng) * 40.0;
+        let mut maximum_temperature = base_temperature + temperature_variation;
+        let mut minimum_temperature = base_temperature - temperature_variation;
+
+        match planet_type {
+            PortPlanetType::Volcanic => {
+                maximum_temperature += 100.0;
+                minimum_temperature += 50.0;
+            }
+            PortPlanetType::Frozen => {
+                maximum_temperature = maximum_temperature.min(200.0);
+                minimum_temperature = minimum_temperature.min(150.0);
+            }
+            PortPlanetType::Desert => {
+                maximum_temperature += 50.0;
+                minimum_temperature -= 30.0;
+            }
+            PortPlanetType::Ocean => {
+                let ocean_variation = temperature_variation * 0.5;
+                maximum_temperature = base_temperature + ocean_variation;
+                minimum_temperature = base_temperature - ocean_variation;
+            }
+            _ => {}
+        }
+
+        let planet_suffix = roman_numerals
+            .get(index)
+            .map_or_else(|| (index + 1).to_string(), |numeral| numeral.to_string());
+
+        planets.push(PortPlanet {
+            name: format!("{system_name} {planet_suffix}"),
+            planet_type,
+            size,
+            mass,
+            number_of_moons: moons,
+            orbital_radius,
+            maximum_temperature,
+            minimum_temperature,
+        });
+    }
+
+    planets
+}
+
+fn random_int_0_100(rng: &mut DeterministicRng) -> u32 {
+    random_range(rng, 101) as u32
+}
+
+fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
+    rng.range(upper_exclusive)
+        .expect("GalaxyBuilder translation uses only non-empty random ranges")
+}
+
+fn random_unit(rng: &mut DeterministicRng) -> f64 {
+    random_range(rng, 1_000_000) as f64 / 1_000_000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn parameters(shape: PortGalaxyShape, system_count: usize) -> PortGenerationParameters {
+        PortGenerationParameters {
+            system_count,
+            shape,
+            seed: 42,
+            ..PortGenerationParameters::default()
+        }
+    }
+
+    #[test]
+    fn documented_generator_limits_are_ten_to_one_thousand() {
+        for count in [10, 50, 200, 400, 600, 800, 1_000] {
+            let mut params = parameters(PortGalaxyShape::Elliptical, count);
+            params.width = 2_000.0;
+            params.height = 2_000.0;
+            let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
+            assert!(galaxy.systems.len() <= count);
+            assert!(!galaxy.systems.is_empty());
+        }
+
+        for count in [0, 9, 1_001] {
+            let params = parameters(PortGalaxyShape::Elliptical, count);
+            assert!(matches!(
+                GalaxyBuilderPortGenerator::generate(params),
+                Err(PortGenerationError::InvalidSystemCount(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn source_generation_defaults_match_galaxy_builder() {
+        let params = PortGenerationParameters::default();
+        assert_eq!(params.system_count, 50);
+        assert_eq!(params.width, 1_000.0);
+        assert_eq!(params.height, 1_000.0);
+        assert_eq!(params.shape, PortGalaxyShape::Spiral);
+        assert_eq!(params.spiral_arms, 2.0);
+        assert_eq!(params.spiral_tightness, 0.5);
+        assert_eq!(params.core_radius, 0.2);
+        assert_eq!(params.edge_radius, 0.8);
+    }
+
+    #[test]
+    fn same_nonzero_seed_produces_identical_galaxies() {
+        let params = parameters(PortGalaxyShape::Spiral, 80);
+        let first = GalaxyBuilderPortGenerator::generate(params).unwrap();
+        let second = GalaxyBuilderPortGenerator::generate(params).unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn all_four_original_shapes_can_be_generated() {
+        for shape in PortGalaxyShape::ALL {
+            let mut params = parameters(shape, 60);
+            params.width = 1_600.0;
+            params.height = 1_600.0;
+            let galaxy = GalaxyBuilderPortGenerator::generate(params)
+                .unwrap_or_else(|error| panic!("{} generation failed: {error}", shape.label()));
+            assert!(!galaxy.systems.is_empty());
+            assert!(galaxy.systems.iter().all(|system| {
+                system.position.x >= 0.0
+                    && system.position.x < galaxy.width
+                    && system.position.y >= 0.0
+                    && system.position.y < galaxy.height
+            }));
+        }
+    }
+
+    #[test]
+    fn original_minimum_distance_is_fifty_units() {
+        let existing = [PortPosition { x: 100.0, y: 100.0 }];
+        assert!(!is_valid_system_position(
+            &existing,
+            PortPosition { x: 149.9, y: 100.0 }
+        ));
+        assert!(is_valid_system_position(
+            &existing,
+            PortPosition { x: 150.0, y: 100.0 }
+        ));
+    }
+
+    #[test]
+    fn generated_planets_have_valid_source_ranges() {
+        let galaxy =
+            GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Cluster, 50)).unwrap();
+        for system in &galaxy.systems {
+            assert!((1..=12).contains(&system.planets.len()));
+            for (index, planet) in system.planets.iter().enumerate() {
+                assert!(planet.name.starts_with(&system.name));
+                assert!(planet.size > 0.0);
+                assert!(planet.mass > 0.0);
+                assert!(planet.orbital_radius > 0.0);
+                assert!(planet.minimum_temperature <= planet.maximum_temperature);
+                if index > 0 {
+                    assert!(system.planets[index - 1].orbital_radius < planet.orbital_radius);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn travel_lanes_use_the_source_distance_limit_and_unique_ids() {
+        let galaxy =
+            GalaxyBuilderPortGenerator::generate(parameters(PortGalaxyShape::Spiral, 100)).unwrap();
+        let mut lane_ids = BTreeSet::new();
+        for lane in &galaxy.travel_lanes {
+            assert!(lane_ids.insert(lane.id));
+            assert_ne!(lane.from_system, lane.to_system);
+            assert!(lane.distance <= MAX_TRAVEL_LANE_DISTANCE);
+        }
+    }
+}

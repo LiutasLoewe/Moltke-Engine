@@ -40,9 +40,34 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - The constellation/highway model is inspired by the documented Stellaris 2.1 galaxy-generation change: [official Distant Stars patch notes](https://store.steampowered.com/news/posts/?appids=281990&enddate=1527160382) describe highly connected star constellations separated by thinner highways.
 - Sparse local and global network construction is informed by spatial proximity graph concepts, including the [relative-neighborhood and Gabriel graph comparison](https://link.springer.com/content/pdf/10.1007/s10816-021-09529-3.pdf).
 - The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
-- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, was evaluated as a reference for Stellaris-style shape options and travel-lane presentation; no GalaxyBuilder source code is incorporated.
+- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, is translated in the isolated experimental module on the `stellar-reach-galaxy-test` branch. Its MIT notice is retained in `GALAXY_BUILDER_LICENSE.txt`; the production Stellar Reach generator is not used as a foundation and is not replaced.
 - The named galaxy-size ladder and minimum galaxy sizes for available shapes are informed by the [Stellaris Wiki galaxy settings reference](https://agentmystia.github.io/StellarisWiki/Console_Galaxy_settings.html). Stellar Reach uses its own "Very Large" label and retains a custom 1,500-system option.
 - System-view navigation is informed by the [Stellaris Wiki main interface reference](https://agentmystia.github.io/StellarisWiki/Main_interface.html), which documents system exits linked to neighboring hyperlanes.
+
+
+### Experimental GalaxyBuilder C++-to-Rust translation
+
+This branch contains a separate Rust translation of GalaxyBuilder's C++ generator. It deliberately does not call, extend or reuse Stellar Reach's production galaxy generation code. The translated generator retains the four shapes available in the original C++ project: Spiral, Elliptical, Ring and Cluster. It also translates the original star-type, system-size, planet and nearest-neighbour travel-lane generation routines.
+
+The documented GalaxyBuilder range is **10–1,000 systems**. The test application uses the five Stellaris galaxy-size presets (Tiny 200, Small 400, Medium 600, Large 800 and Huge 1,000) plus a Custom slider ranging from 10 to 1,000 systems. The presets change only the requested system count; they do not add galaxy algorithms that are absent from GalaxyBuilder.
+
+The C++ defaults are retained inside the generator API: 50 systems, 1,000 × 1,000 map dimensions, Spiral shape, two arms, 0.5 spiral tightness, 0.2 core radius and 0.8 edge radius. The test application's initial selection is Medium (600 systems), following the Stellaris size presets.
+
+This is the translation/testing phase, not the improvement phase. The source's placement retry limits, distance thresholds and nearest-neighbour lane behavior are kept for comparison. In particular, the source may return fewer systems than requested when an algorithm exhausts its attempt limit, and its retry fallback may allow close placements. These behaviors are measured rather than silently replaced at this stage. The C++ random engine is represented with Moltke's deterministic RNG, so the Rust port is seed-reproducible but is not expected to produce byte-for-byte identical coordinates for the same numeric seed.
+
+Run the standalone visual comparison application from the repository root:
+
+```sh
+cargo run -p stellar-reach --bin galaxy_builder_test
+```
+
+Run the translated generator tests:
+
+```sh
+cargo test -p stellar-reach galaxy_builder_port
+```
+
+The test window exposes the four original generator shapes, Stellaris size presets, a 10–1,000 Custom slider, original spiral controls, seed input and travel-lane/system-name display toggles. The production Stellar Reach generator and its UI remain unchanged. The original project's MIT notice is preserved in `GALAXY_BUILDER_LICENSE.txt`.
 
 ### Galaxy map and navigation
 
