@@ -117,115 +117,115 @@ impl GalaxyBuilderTestApp {
 impl eframe::App for GalaxyBuilderTestApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         if self.show_controls {
-            egui::SidePanel::left("galaxy-builder-test-controls")
-            .resizable(true)
-            .default_width(310.0)
-            .show(context, |ui| {
-                ui.heading("GalaxyBuilder Rust port");
-                ui.label("Faithful C++ generator translation · isolated test");
-                ui.separator();
-
-                egui::ComboBox::from_label("Galaxy size")
-                    .selected_text(self.size_preset.label())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for preset in GalaxySizePreset::ALL {
-                            if ui
-                                .selectable_value(&mut self.size_preset, preset, preset.label())
-                                .changed()
-                                && let Some(count) = preset.system_count()
-                            {
-                                self.parameters.system_count = count;
+                egui::SidePanel::left("galaxy-builder-test-controls")
+                .resizable(true)
+                .default_width(310.0)
+                .show(context, |ui| {
+                    ui.heading("GalaxyBuilder Rust port");
+                    ui.label("Faithful C++ generator translation · isolated test");
+                    ui.separator();
+    
+                    egui::ComboBox::from_label("Galaxy size")
+                        .selected_text(self.size_preset.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for preset in GalaxySizePreset::ALL {
+                                if ui
+                                    .selectable_value(&mut self.size_preset, preset, preset.label())
+                                    .changed()
+                                    && let Some(count) = preset.system_count()
+                                {
+                                    self.parameters.system_count = count;
+                                }
                             }
-                        }
-                    });
-
-                if self.size_preset == GalaxySizePreset::Custom {
+                        });
+    
+                    if self.size_preset == GalaxySizePreset::Custom {
+                        ui.add(
+                            egui::Slider::new(
+                                &mut self.parameters.system_count,
+                                MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                            )
+                            .text("Custom systems"),
+                        );
+                    } else {
+                        ui.label(format!(
+                            "Requested systems: {}",
+                            self.parameters.system_count
+                        ));
+                    }
+    
+                    ui.separator();
+                    egui::ComboBox::from_label("Galaxy shape")
+                        .selected_text(self.parameters.shape.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for shape in PortGalaxyShape::ALL {
+                                ui.selectable_value(&mut self.parameters.shape, shape, shape.label());
+                            }
+                        });
+    
+                    if self.parameters.shape == PortGalaxyShape::Spiral {
+                        ui.add(
+                            egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=12.0)
+                                .step_by(1.0)
+                                .text("Spiral arms"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.parameters.spiral_tightness, 0.0..=3.0)
+                                .text("Spiral tightness"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.parameters.core_radius, 0.0..=0.8)
+                                .text("Core radius"),
+                        );
+                    }
+    
                     ui.add(
-                        egui::Slider::new(
-                            &mut self.parameters.system_count,
-                            MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT,
+                        egui::Slider::new(&mut self.parameters.edge_radius, 0.1..=1.0)
+                            .text("Edge radius"),
+                    );
+    
+                    ui.horizontal(|ui| {
+                        ui.label("Seed");
+                        ui.text_edit_singleline(&mut self.seed_text);
+                    });
+                    ui.small("Seed 0 generates a new random galaxy each time.");
+    
+                    ui.checkbox(&mut self.show_lanes, "Show travel lanes");
+                    ui.checkbox(&mut self.show_system_names, "Show system names");
+                    ui.add_space(8.0);
+    
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 34.0],
+                            egui::Button::new("Generate galaxy"),
                         )
-                        .text("Custom systems"),
-                    );
-                } else {
-                    ui.label(format!(
-                        "Requested systems: {}",
-                        self.parameters.system_count
-                    ));
-                }
-
-                ui.separator();
-                egui::ComboBox::from_label("Galaxy shape")
-                    .selected_text(self.parameters.shape.label())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for shape in PortGalaxyShape::ALL {
-                            ui.selectable_value(&mut self.parameters.shape, shape, shape.label());
-                        }
-                    });
-
-                if self.parameters.shape == PortGalaxyShape::Spiral {
-                    ui.add(
-                        egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=12.0)
-                            .step_by(1.0)
-                            .text("Spiral arms"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.parameters.spiral_tightness, 0.0..=3.0)
-                            .text("Spiral tightness"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.parameters.core_radius, 0.0..=0.8)
-                            .text("Core radius"),
-                    );
-                }
-
-                ui.add(
-                    egui::Slider::new(&mut self.parameters.edge_radius, 0.1..=1.0)
-                        .text("Edge radius"),
-                );
-
-                ui.horizontal(|ui| {
-                    ui.label("Seed");
-                    ui.text_edit_singleline(&mut self.seed_text);
+                        .clicked()
+                    {
+                        self.generate();
+                    }
+    
+                    ui.separator();
+                    ui.heading("Generation result");
+                    ui.label(&self.status);
+                    if let Some(galaxy) = &self.galaxy {
+                        ui.monospace(format!("Seed: {}", galaxy.seed));
+                        ui.monospace(format!("Systems: {}", galaxy.systems.len()));
+                        ui.monospace(format!(
+                            "Planets: {}",
+                            galaxy
+                                .systems
+                                .iter()
+                                .map(|system| system.planets.len())
+                                .sum::<usize>()
+                        ));
+                        ui.monospace(format!("Travel lanes: {}", galaxy.travel_lanes.len()));
+                    }
+    
+                    ui.separator();
+                    ui.small("The production Stellar Reach generator is not used or modified.");
                 });
-                ui.small("Seed 0 generates a new random galaxy each time.");
-
-                ui.checkbox(&mut self.show_lanes, "Show travel lanes");
-                ui.checkbox(&mut self.show_system_names, "Show system names");
-                ui.add_space(8.0);
-
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 34.0],
-                        egui::Button::new("Generate galaxy"),
-                    )
-                    .clicked()
-                {
-                    self.generate();
-                }
-
-                ui.separator();
-                ui.heading("Generation result");
-                ui.label(&self.status);
-                if let Some(galaxy) = &self.galaxy {
-                    ui.monospace(format!("Seed: {}", galaxy.seed));
-                    ui.monospace(format!("Systems: {}", galaxy.systems.len()));
-                    ui.monospace(format!(
-                        "Planets: {}",
-                        galaxy
-                            .systems
-                            .iter()
-                            .map(|system| system.planets.len())
-                            .sum::<usize>()
-                    ));
-                    ui.monospace(format!("Travel lanes: {}", galaxy.travel_lanes.len()));
-                }
-
-                ui.separator();
-                ui.small("The production Stellar Reach generator is not used or modified.");
-            });
         }
 
         egui::CentralPanel::default().show(context, |ui| {
