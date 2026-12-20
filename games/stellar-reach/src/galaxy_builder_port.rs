@@ -278,8 +278,9 @@ fn generate_system_positions(
 ) -> Result<(Vec<PortPosition>, f64), PortGenerationError> {
     let map_area = parameters.width * parameters.height;
     let per_system_area = map_area / parameters.system_count as f64;
-    let mut minimum_distance =
-        (per_system_area.sqrt() * 0.9).min(MIN_SYSTEM_DISTANCE).max(MIN_PLACEMENT_DISTANCE);
+    let mut minimum_distance = (per_system_area.sqrt() * 0.9)
+        .min(MIN_SYSTEM_DISTANCE)
+        .max(MIN_PLACEMENT_DISTANCE);
     let mut last_generated = 0;
 
     for pass in 0..=MAX_SPACING_RELAXATION_PASSES {
@@ -293,9 +294,7 @@ fn generate_system_positions(
         }
 
         last_generated = positions.len();
-        if pass == MAX_SPACING_RELAXATION_PASSES
-            || minimum_distance <= MIN_PLACEMENT_DISTANCE
-        {
+        if pass == MAX_SPACING_RELAXATION_PASSES || minimum_distance <= MIN_PLACEMENT_DISTANCE {
             break;
         }
 
@@ -359,8 +358,7 @@ fn generate_spiral_galaxy(
                 minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
             let base_angle = TAU * arm as f64 / parameters.spiral_arms;
             let spiral_angle = base_angle + arm_progress * parameters.spiral_tightness * TAU;
-            let random_angle_offset =
-                (random_unit(rng) - 0.5) * 0.2 * arm_density_scale;
+            let random_angle_offset = (random_unit(rng) - 0.5) * 0.2 * arm_density_scale;
             let random_radius_offset =
                 (random_unit(rng) - 0.5) * (maximum_radius * 0.05 * arm_density_scale);
             let final_angle = spiral_angle + random_angle_offset;
@@ -475,10 +473,10 @@ fn generate_cluster_galaxy(
         let density_scale = (systems_in_this_cluster as f64 / 100.0).sqrt().max(1.0);
         let cluster_radius = (base_cluster_radius * density_scale)
             .min(parameters.width.min(parameters.height) * 0.35);
-        let cluster_x = cluster_radius
-            + random_unit(rng) * (parameters.width - cluster_radius * 2.0);
-        let cluster_y = cluster_radius
-            + random_unit(rng) * (parameters.height - cluster_radius * 2.0);
+        let cluster_x =
+            cluster_radius + random_unit(rng) * (parameters.width - cluster_radius * 2.0);
+        let cluster_y =
+            cluster_radius + random_unit(rng) * (parameters.height - cluster_radius * 2.0);
         let mut systems_generated = 0_usize;
         let max_attempts = systems_in_this_cluster * MAX_ATTEMPT_MULTIPLIER;
         let mut attempts = 0_usize;
@@ -731,8 +729,10 @@ mod tests {
             params.height = 2_000.0;
             let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
             assert_eq!(galaxy.systems.len(), count);
-            assert!((MIN_PLACEMENT_DISTANCE..=MIN_SYSTEM_DISTANCE)
-                .contains(&galaxy.effective_min_system_distance));
+            assert!(
+                (MIN_PLACEMENT_DISTANCE..=MIN_SYSTEM_DISTANCE)
+                    .contains(&galaxy.effective_min_system_distance)
+            );
         }
 
         for count in [0, 9, 1_001] {
@@ -774,8 +774,7 @@ mod tests {
                         .contains(&galaxy.effective_min_system_distance)
                 );
 
-                let minimum_distance_squared =
-                    galaxy.effective_min_system_distance.powi(2);
+                let minimum_distance_squared = galaxy.effective_min_system_distance.powi(2);
                 for first in 0..galaxy.systems.len() {
                     for second in (first + 1)..galaxy.systems.len() {
                         let a = galaxy.systems[first].position;
