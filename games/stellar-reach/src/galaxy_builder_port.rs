@@ -140,6 +140,8 @@ pub struct PortTravelLane {
     pub from_system: u32,
     pub to_system: u32,
     pub distance: f64,
+    /// True when this lane belongs to the connectivity backbone added by the Rust test port.
+    pub is_backbone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -562,12 +564,101 @@ fn connect_nearest_systems(
                 from_system: system.id,
                 to_system: systems[other_index].id,
                 distance,
+                is_backbone: false,
             });
             next_lane_id += 1;
         }
     }
 
+    add_connectivity_backbone(systems, &mut lanes, &mut next_lane_id);
     lanes
+}
+
+/// Adds a deterministic minimum-spanning-tree backbone after the original local links.
+/// Backbone links are bidirectional; local GalaxyBuilder links remain untouched unless
+/// they are already part of the spanning tree, in which case they are marked as backbone.
+fn add_connectivity_backbone(
+    systems: &[PortStarSystem],
+    lanes: &mut Vec<PortTravelLane>,
+    next_lane_id: &mut u32,
+) {
+    let count = systems.len();
+    if count < 2 {
+        return;
+    }
+
+    let mut in_tree = vec![false; count];
+    let mut best_distance = vec![f64::INFINITY; count];
+    let mut parent = vec![usize::MAX; count];
+
+    in_tree[0] = true;
+    for index in 1..count {
+        best_distance[index] = system_distance(&systems[0], &systems[index]);
+        parent[index] = 0;
+    }
+
+    for _ in 1..count {
+        let next = (0..count)
+            .filter(|&index| !in_tree[index])
+            .min_by(|&left, &right| {
+                best_distance[left]
+                    .total_cmp(&best_distance[right])
+                    .then_with(|| left.cmp(&right))
+            })
+            .expect("an unvisited system remains until the spanning tree is complete");
+
+        in_tree[next] = true;
+        let parent_index = parent[next];
+        let from_id = systems[parent_index].id;
+        let to_id = systems[next].id;
+        let distance = best_distance[next];
+
+        mark_or_add_backbone_direction(lanes, next_lane_id, from_id, to_id, distance);
+        mark_or_add_backbone_direction(lanes, next_lane_id, to_id, from_id, distance);
+
+        for candidate in 0..count {
+            if in_tree[candidate] {
+                continue;
+            }
+
+            let distance = system_distance(&systems[next], &systems[candidate]);
+            if distance < best_distance[candidate] {
+                best_distance[candidate] = distance;
+                parent[candidate] = next;
+            }
+        }
+    }
+}
+
+fn mark_or_add_backbone_direction(
+    lanes: &mut Vec<PortTravelLane>,
+    next_lane_id: &mut u32,
+    from_system: u32,
+    to_system: u32,
+    distance: f64,
+) {
+    if let Some(existing) = lanes
+        .iter_mut()
+        .find(|lane| lane.from_system == from_system && lane.to_system == to_system)
+    {
+        existing.is_backbone = true;
+        return;
+    }
+
+    lanes.push(PortTravelLane {
+        id: *next_lane_id,
+        from_system,
+        to_system,
+        distance,
+        is_backbone: true,
+    });
+    *next_lane_id += 1;
+}
+
+fn system_distance(first: &PortStarSystem, second: &PortStarSystem) -> f64 {
+    let dx = first.position.x - second.position.x;
+    let dy = first.position.y - second.position.y;
+    (dx * dx + dy * dy).sqrt()
 }
 
 fn generate_random_star_type(rng: &mut DeterministicRng) -> PortStarType {
