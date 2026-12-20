@@ -450,11 +450,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                 map_painter.text(
                     map_rect.left_bottom() + egui::vec2(22.0, -34.0),
                     egui::Align2::LEFT_CENTER,
-                    format!(
-                        "{} · {} planets",
-                        system.name,
-                        system.planets.len()
-                    ),
+                    format!("{} · {} planets", system.name, system.planets.len()),
                     egui::FontId::proportional(13.0),
                     egui::Color32::WHITE,
                 );
