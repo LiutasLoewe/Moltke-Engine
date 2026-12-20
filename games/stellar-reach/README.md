@@ -40,9 +40,30 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - The constellation/highway model is inspired by the documented Stellaris 2.1 galaxy-generation change: [official Distant Stars patch notes](https://store.steampowered.com/news/posts/?appids=281990&enddate=1527160382) describe highly connected star constellations separated by thinner highways.
 - Sparse local and global network construction is informed by spatial proximity graph concepts, including the [relative-neighborhood and Gabriel graph comparison](https://link.springer.com/content/pdf/10.1007/s10816-021-09529-3.pdf).
 - The minimum-spacing approach is informed by Robert Bridson's [Fast Poisson Disk Sampling](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf), which describes efficient blue-noise sampling with configurable minimum separation. Stellar Reach retains its own shape-weighted fixed-count rejection sampler and hexagonal selection-footprint test.
-- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, was evaluated as a reference for Stellaris-style shape options and travel-lane presentation; no GalaxyBuilder source code is incorporated.
+- [GalaxyBuilder](https://github.com/guilhermehenschel/GalaxyBuilder), also MIT-licensed, is the source reference for the isolated experimental Rust port on the `stellar-reach-galaxy-test` branch. Its MIT notice is retained in `GALAXY_BUILDER_LICENSE.txt`; the production Stellar Reach generator is not replaced.
 - The named galaxy-size ladder and minimum galaxy sizes for available shapes are informed by the [Stellaris Wiki galaxy settings reference](https://agentmystia.github.io/StellarisWiki/Console_Galaxy_settings.html). Stellar Reach uses its own "Very Large" label and retains a custom 1,500-system option.
 - System-view navigation is informed by the [Stellaris Wiki main interface reference](https://agentmystia.github.io/StellarisWiki/Main_interface.html), which documents system exits linked to neighboring hyperlanes.
+
+
+### Experimental GalaxyBuilder Rust port
+
+This branch contains a standalone Rust translation of GalaxyBuilder's four original map layouts (spiral, elliptical, ring and cluster), star-type distribution, system sizes, simple planet generation and nearest-neighbour travel lanes. It is intentionally kept separate from `Galaxy::generate_with_shape` so both generators can be compared without changing the playable campaign.
+
+The port extends the reference implementation for testing: it accepts 8–1,500 systems, uses a spatial bucket index for minimum-distance checks, returns an explicit error if exact placement cannot be achieved, de-duplicates undirected travel lanes and adds a minimum-spanning backbone so every system is reachable. These are experimental changes and must pass the branch CI and visual review before any production integration.
+
+Start the standalone comparison window from the repository root:
+
+```sh
+cargo run -p stellar-reach --bin galaxy_builder_test
+```
+
+Run only the port's tests:
+
+```sh
+cargo test -p stellar-reach galaxy_builder_port
+```
+
+The tester offers all four layouts, a system-count slider, spiral settings, minimum spacing, edge radius and a reproducible seed. It displays star systems, local lanes and backbone lanes. The reference code's MIT terms are preserved in `GALAXY_BUILDER_LICENSE.txt`.
 
 ### Galaxy map and navigation
 
