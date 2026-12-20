@@ -214,18 +214,6 @@ impl GalaxyDensityProfile {
         self.geometry.bounds()
     }
 
-    pub(crate) fn spiral_parameters(&self) -> Option<SpiralArmParameters> {
-        self.geometry.spiral_parameters()
-    }
-
-    pub(crate) fn ring_parameters(&self) -> Option<(f64, f64)> {
-        self.geometry.ring_parameters()
-    }
-
-    pub(crate) fn spoke_parameters(&self) -> Option<RadialSpokeParameters> {
-        self.geometry.spoke_parameters()
-    }
-
     /// Candidate proposals follow the geometric components; the density field
     /// then supplies the continuous weighting used by the rejection sampler.
     pub(crate) fn sample_candidate(&self, rng: &mut DeterministicRng) -> (f64, f64) {
