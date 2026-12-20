@@ -1039,6 +1039,16 @@ mod tests {
     }
 
     #[test]
+    fn spiral_arm_count_must_be_positive() {
+        let mut params = parameters(PortGalaxyShape::Spiral, 50);
+        params.spiral_arms = 0;
+        assert!(matches!(
+            GalaxyBuilderPortGenerator::generate(params),
+            Err(PortGenerationError::InvalidParameter("spiral_arms"))
+        ));
+    }
+
+    #[test]
     fn original_minimum_distance_is_fifty_units() {
         let existing = [PortPosition { x: 100.0, y: 100.0 }];
         assert!(!is_valid_system_position(
