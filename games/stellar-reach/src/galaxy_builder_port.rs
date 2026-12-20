@@ -635,7 +635,10 @@ fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
 }
 
 fn random_unit(rng: &mut DeterministicRng) -> f64 {
-    random_range(rng, 1_000_000) as f64 / 1_000_000.0
+    // Use the full 53-bit f64 mantissa in the same [0, 1) interval as
+    // std::uniform_real_distribution. The engine is still SplitMix64;
+    // see GALAXY_BUILDER_PORT_AUDIT.md for that compatibility gap.
+    (rng.next_u64() >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
 }
 
 #[cfg(test)]
@@ -702,6 +705,106 @@ mod tests {
             let galaxy = GalaxyBuilderPortGenerator::generate(params)
                 .unwrap_or_else(|error| panic!("{} generation failed: {error}", shape.label()));
             assert!(!galaxy.systems.is_empty());
+            assert!(galaxy.systems.iter().all(|system| {
+                system.position.x >= 0.0
+                    && system.position.x < galaxy.width
+                    && system.position.y >= 0.0
+                    && system.position.y < galaxy.height
+            }));
+        }
+    }
+
+    #[test]
+    fn original_spiral_controls_change_the_distribution() {
+        let mut two_arms = parameters(PortGalaxyShape::Spiral, 100);
+        two_arms.spiral_arms = 2.0;
+        two_arms.spiral_tightness = 0.5;
+        let galaxy_two_arms = GalaxyBuilderPortGenerator::generate(two_arms).unwrap();
+
+        let mut four_arms = two_arms;
+        four_arms.spiral_arms = 4.0;
+        let galaxy_four_arms = GalaxyBuilderPortGenerator::generate(four_arms).unwrap();
+
+        let positions_differ = galaxy_two_arms
+            .systems
+            .iter()
+            .zip(&galaxy_four_arms.systems)
+            .any(|(left, right)| {
+                (left.position.x - right.position.x).abs() > 10.0
+                    || (left.position.y - right.position.y).abs() > 10.0
+            });
+        assert!(positions_differ, "arm count must affect the spiral layout");
+
+        let mut loose = two_arms;
+        loose.spiral_tightness = 0.2;
+        let loose_galaxy = GalaxyBuilderPortGenerator::generate(loose).unwrap();
+        let mut tight = two_arms;
+        tight.spiral_tightness = 1.0;
+        let tight_galaxy = GalaxyBuilderPortGenerator::generate(tight).unwrap();
+
+        let tightness_changes_positions = loose_galaxy
+            .systems
+            .iter()
+            .zip(&tight_galaxy.systems)
+            .any(|(left, right)| {
+                (left.position.x - right.position.x).abs() > 10.0
+                    || (left.position.y - right.position.y).abs() > 10.0
+            });
+        assert!(
+            tightness_changes_positions,
+            "spiral tightness must affect the spiral layout"
+        );
+    }
+
+    #[test]
+    fn core_and_edge_radii_change_the_spread() {
+        let mut large_core = parameters(PortGalaxyShape::Spiral, 60);
+        large_core.core_radius = 0.5;
+        large_core.edge_radius = 0.8;
+        let galaxy_large_core = GalaxyBuilderPortGenerator::generate(large_core).unwrap();
+
+        let mut small_core = large_core;
+        small_core.core_radius = 0.1;
+        small_core.edge_radius = 0.9;
+        let galaxy_small_core = GalaxyBuilderPortGenerator::generate(small_core).unwrap();
+
+        let average_radius = |galaxy: &PortGalaxy| {
+            let center_x = galaxy.width / 2.0;
+            let center_y = galaxy.height / 2.0;
+            galaxy
+                .systems
+                .iter()
+                .map(|system| {
+                    let dx = system.position.x - center_x;
+                    let dy = system.position.y - center_y;
+                    (dx * dx + dy * dy).sqrt()
+                })
+                .sum::<f64>()
+                / galaxy.systems.len() as f64
+        };
+
+        assert!(
+            average_radius(&galaxy_large_core) > average_radius(&galaxy_small_core),
+            "a larger core radius should move the arm's inner placement radius outward"
+        );
+    }
+
+    #[test]
+    fn all_original_shapes_meet_the_authors_eighty_percent_count_tolerance() {
+        for shape in PortGalaxyShape::ALL {
+            let params = PortGenerationParameters {
+                system_count: 50,
+                shape,
+                seed: 12_345,
+                ..PortGenerationParameters::default()
+            };
+            let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
+            assert!(
+                galaxy.systems.len() >= 40,
+                "{} generated {} of 50 systems; original tests allow a maximum 20% shortfall",
+                shape.label(),
+                galaxy.systems.len()
+            );
             assert!(galaxy.systems.iter().all(|system| {
                 system.position.x >= 0.0
                     && system.position.x < galaxy.width
