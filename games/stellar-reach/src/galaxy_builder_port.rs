@@ -662,7 +662,11 @@ fn system_distance(first: &PortStarSystem, second: &PortStarSystem) -> f64 {
 }
 
 fn generate_random_star_type(rng: &mut DeterministicRng) -> PortStarType {
-    match random_int_0_100(rng) {
+    star_type_for_percentile(random_percent_0_99(rng))
+}
+
+fn star_type_for_percentile(percentile: u32) -> PortStarType {
+    match percentile {
         0..50 => PortStarType::RedDwarf,
         50..75 => PortStarType::YellowStar,
         75..85 => PortStarType::BlueStar,
@@ -674,7 +678,11 @@ fn generate_random_star_type(rng: &mut DeterministicRng) -> PortStarType {
 }
 
 fn generate_random_system_size(rng: &mut DeterministicRng) -> PortSystemSize {
-    match random_int_0_100(rng) {
+    system_size_for_percentile(random_percent_0_99(rng))
+}
+
+fn system_size_for_percentile(percentile: u32) -> PortSystemSize {
+    match percentile {
         0..40 => PortSystemSize::Small,
         40..75 => PortSystemSize::Medium,
         75..95 => PortSystemSize::Large,
@@ -683,7 +691,11 @@ fn generate_random_system_size(rng: &mut DeterministicRng) -> PortSystemSize {
 }
 
 fn generate_random_planet_type(rng: &mut DeterministicRng) -> PortPlanetType {
-    match random_int_0_100(rng) {
+    planet_type_for_percentile(random_percent_0_99(rng))
+}
+
+fn planet_type_for_percentile(percentile: u32) -> PortPlanetType {
+    match percentile {
         0..35 => PortPlanetType::Rocky,
         35..50 => PortPlanetType::Desert,
         50..65 => PortPlanetType::Ocean,
@@ -783,6 +795,10 @@ fn generate_planets(
 
 fn random_int_0_100(rng: &mut DeterministicRng) -> u32 {
     random_range(rng, 101) as u32
+}
+
+fn random_percent_0_99(rng: &mut DeterministicRng) -> u32 {
+    random_range(rng, 100) as u32
 }
 
 fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
@@ -1035,6 +1051,58 @@ mod tests {
             PortPosition { x: 150.0, y: 100.0 },
             MIN_SYSTEM_DISTANCE,
         ));
+    }
+
+    #[test]
+    fn probability_buckets_match_documented_percentages() {
+        let mut star_counts = [0_usize; 7];
+        let mut system_size_counts = [0_usize; 4];
+        let mut planet_type_counts = [0_usize; 8];
+
+        for percentile in 0..100 {
+            let star_index = match star_type_for_percentile(percentile) {
+                PortStarType::RedDwarf => 0,
+                PortStarType::YellowStar => 1,
+                PortStarType::BlueStar => 2,
+                PortStarType::WhiteDwarf => 3,
+                PortStarType::RedGiant => 4,
+                PortStarType::NeutronStar => 5,
+                PortStarType::BlackHole => 6,
+            };
+            star_counts[star_index] += 1;
+
+            let size_index = match system_size_for_percentile(percentile) {
+                PortSystemSize::Small => 0,
+                PortSystemSize::Medium => 1,
+                PortSystemSize::Large => 2,
+                PortSystemSize::Huge => 3,
+            };
+            system_size_counts[size_index] += 1;
+
+            let planet_index = match planet_type_for_percentile(percentile) {
+                PortPlanetType::Rocky => 0,
+                PortPlanetType::Desert => 1,
+                PortPlanetType::Ocean => 2,
+                PortPlanetType::Frozen => 3,
+                PortPlanetType::GasGiant => 4,
+                PortPlanetType::IceGiant => 5,
+                PortPlanetType::Volcanic => 6,
+                PortPlanetType::Toxic => 7,
+            };
+            planet_type_counts[planet_index] += 1;
+        }
+
+        assert_eq!(star_counts, [50, 25, 10, 7, 5, 2, 1]);
+        assert_eq!(system_size_counts, [40, 35, 20, 5]);
+        assert_eq!(planet_type_counts, [35, 15, 15, 10, 10, 7, 5, 3]);
+    }
+
+    #[test]
+    fn percentage_rng_returns_values_below_one_hundred() {
+        let mut rng = DeterministicRng::seeded(0xBADC0FFE);
+        for _ in 0..10_000 {
+            assert!(random_percent_0_99(&mut rng) < 100);
+        }
     }
 
     #[test]
