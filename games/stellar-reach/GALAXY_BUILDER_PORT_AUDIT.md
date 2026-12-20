@@ -21,13 +21,13 @@ This is a port of the **procedural galaxy generator**, not a port of the entire 
 | Elliptical placement | Ported |
 | Ring placement | Ported |
 | Cluster placement | Ported |
-| Minimum-distance validation and retry thresholds | Ported |
-| Attempt caps and possible shortfall | Ported |
+| Minimum-distance validation | Ported, then deliberately strengthened in the Rust test branch |
+| Original attempt caps and possible shortfall | Kept as a C++ reference finding; replaced by exact-count retries in the Rust improvement phase |
 | Star-type probabilities/thresholds | Ported |
 | System-size probabilities/thresholds | Ported |
 | Planet-count rules by system size | Ported |
 | Planet types, names, size, mass, moons and temperatures | Ported |
-| Nearest-neighbor travel-lane selection | Ported |
+| Nearest-neighbor travel-lane selection | Ported; supplemented with a bidirectional connectivity backbone in the Rust test branch |
 | Original default dimensions and generation parameters | Ported |
 | Seed value of zero means generate a random seed | Ported, but with a different RNG engine |
 | Interactive map pan and zoom | Ported in the test window |
@@ -42,6 +42,16 @@ This is a port of the **procedural galaxy generator**, not a port of the entire 
 | Save/load | Not in the original README's current feature list; it is listed as future work |
 
 The test application now starts with a resizable settings panel at approximately one third of the window and the galaxy canvas in the remaining two thirds. The panel includes the original dimensions and spiral/density control ranges, the Stellaris-inspired size presets, and Custom 10–1,000 systems. The map uses a uniform aspect-preserving fit, left-drag panning, pointer-centered wheel zoom, reset, system labels, lanes, influence circles and basic selection.
+
+## Rust improvement phase (test branch only)
+
+The following changes deliberately go beyond a literal translation. They are isolated in `stellar-reach-galaxy-test`; the production generator is not used as a foundation.
+
+1. **Exact system count with explicit failure.** The Rust port starts with a spacing target no greater than the C++ 50-unit minimum, retries placement with the spacing reduced by a factor of 0.85, and stops at 8 units. It returns exactly the requested count or an `InsufficientPlacement` error; it no longer silently accepts a shortfall or bypasses the spacing predicate. The actual accepted threshold is exposed as `PortGalaxy::effective_min_system_distance` and displayed in the test window.
+2. **Dense spiral placement.** Spiral progress values are sampled in randomized order within each arm instead of filling fixed progress slots from the center outward. Arm jitter widens with the requested population per arm. This prevents a blocked early slot from stopping later placements while keeping the configured arm quota.
+3. **Connected hyperlane network.** The original 2–4 nearest local links within 150 units are still generated. A deterministic Prim minimum-spanning tree then ensures global connectivity. Each backbone relation is available in both directions; existing local links that belong to the tree are marked instead of duplicated. Backbone links may exceed 150 units and are visually highlighted separately from local links. The MST adds no random draws, so it does not perturb star or planet generation.
+
+These improvements intentionally change the C++ generator's placement/connection output. They are measured against the original source findings below rather than presented as byte-for-byte translation behavior.
 
 ## Known compatibility difference
 
@@ -63,8 +73,8 @@ The C++ source and tests do, however, reveal several behaviors worth preserving 
 
 1. **System counts are not guaranteed to be exact.** Each placement algorithm has a cap of `systemCount * 10` attempts, and cluster placement has a separate cap per cluster. The author's tests explicitly allow a shortfall: at least 90% for the spiral count test and at least 80% for the all-shapes test. The Rust test suite now includes the 80% all-shapes tolerance and parameter-effect tests.
 2. **The 50-unit minimum separation is a soft limit.** Spiral placement accepts a candidate after `attempts > systemCount * 3`; elliptical, ring and cluster placement use `attempts > systemCount * 5`. Those fallbacks bypass the normal spacing check. Close pairs can therefore exist by design in difficult placements.
-3. **Spiral-arm input is fractional, but the implementation truncates it for the arm loop.** The QML slider allows increments of 0.5, while C++ casts `spiralArms` to an integer for the arm count and divides the base angle by the original floating-point value. Values such as 2.5 therefore have surprising geometry. The Rust UI preserves the original 0.5 step for comparison; the behavior should be fixed only in a clearly separated improvement phase.
-4. **Some documented probability comments are off by one.** The source draws an integer from the inclusive range 0–100, then uses thresholds such as `rand < 95`. That makes the final system-size bucket 6/101 values (not 5%), the Black Hole bucket 2/101 (not 1%), and the Toxic planet bucket 4/101 (not 3%). The Rust port currently preserves those thresholds rather than silently changing the distribution.
+3. **The original C++ spiral-arm input is fractional, but the implementation truncates it for the arm loop.** The QML slider allows increments of 0.5, while C++ casts `spiralArms` to an integer for the arm count and divides the base angle by the original floating-point value. Values such as 2.5 therefore have surprising geometry. The Rust improvement branch replaces this with an integer `u32` arm count and a whole-number 1–6 slider, so the loop count and angular divisor use the same value. This is an intentional fix, not byte-for-byte UI parity.
+4. **The original C++ probability buckets are off by one.** The source draws an integer from the inclusive range 0–100, then uses thresholds such as `rand < 95`. That makes the final system-size bucket 6/101 values (not 5%), the Black Hole bucket 2/101 (not 1%), and the Toxic planet bucket 4/101 (not 3%). The Rust test port now corrects categorical probabilities to exact 0–99 buckets matching the documented percentages: star types 50/25/10/7/5/2/1, system sizes 40/35/20/5, and planet types 35/15/15/10/10/7/5/3. Other 0–100 uses (planet counts, moons and cluster counts) remain separate and unchanged.
 5. **The travel-lane graph is not guaranteed to be connected.** Each system connects to 2–4 of its nearest systems only when they are within the 150-unit limit. There is no global connectivity pass in the C++ generator, and the author's tests check that lanes exist and reference valid systems, not that the whole graph is connected.
 6. **Lane generation is quadratic.** The generator scans every other system for every system, then sorts the in-range distances. This is straightforward for the documented 1,000-system ceiling but is an obvious optimization candidate later.
 7. **Parameter validation is sparse in C++.** The generator does not validate zero/negative dimensions or invalid spiral-arm values before using them. The Rust port rejects system counts outside the documented 10–1,000 range and invalid dimensions/arm counts; the UI also constrains the ordinary parameter ranges.
@@ -78,37 +88,38 @@ The C++ root project declares CMake 3.24 in `CMakeLists.txt`, while the build gu
 
 The Rust tests currently cover:
 
-- documented 10–1,000 count boundaries and representative size values;
-- original default parameter values;
+- documented 10–1,000 count boundaries and original default parameter values;
+- exact counts for all four shapes at 200, 400, 600, 800 and 1,000 systems;
+- pairwise system spacing against the effective threshold reported by the generator;
 - reproducibility for a fixed Rust seed;
 - all four shapes and coordinate bounds;
-- the 50-unit placement predicate;
 - planet property and orbital-order sanity;
-- travel-lane IDs, endpoint inequality and the 150-unit distance limit;
-- spiral arm count and tightness affecting the distribution;
-- core/edge settings affecting the radial spread;
-- the author's 80% minimum-count tolerance for all four shapes.
+- unique travel-lane IDs and valid lane endpoints;
+- local travel-lane distance limits;
+- exactly N−1 unique backbone relations, bidirectional backbone edges and graph-wide reachability for all four shapes;
+- positive integer spiral-arm validation, arm count and tightness affecting the distribution;
+- core/edge settings affecting the radial spread.
 
-Still recommended before improving the algorithms:
+Still recommended before considering the generator improvements complete:
 
 - run deterministic golden cases against a compiled C++ reference on the same parameter sets;
-- test the author's 90% spiral count tolerance for 10, 25, 50, 100 and 200 systems;
-- test every shape at the Stellaris preset counts (200, 400, 600, 800 and 1,000) and at 1,000 × 1,000 dimensions;
-- assert all travel-lane endpoints refer to generated systems and record connected-component counts without forcing connectivity yet;
-- add distribution-frequency tests with tolerances, so the inclusive 0–100 probability issue is visible;
-- add regression cases for fractional spiral-arm values and high-density shortfalls.
+- add distribution-frequency tests with explicit tolerances, so the inclusive 0–100 probability issue is visible and the chosen target percentages are documented;
+- define fractional spiral-arm semantics and add regression cases for non-integer values;
+- test the adaptive-spacing lower bound with deliberately over-dense or very small maps, including the explicit failure result;
+- record backbone length distribution and check that the new long links do not create undesirable cross-galaxy shortcuts;
+- compare local-link density and total edge counts against the C++ generator at 200–1,000 systems;
+- profile the O(N²) local lane scan and Prim backbone at the documented 1,000-system ceiling;
+- add a dedicated C++-compatible MT19937 adapter and cross-language golden tests before claiming seed-for-seed parity.
 
-## Suggested improvement order after the faithful comparison phase
+## Suggested next improvement order
 
-1. Decide and document the intended RNG compatibility target.
-2. Decide whether the minimum-distance rule should remain soft or become a hard guarantee.
-3. Make system-count guarantees explicit (exact count or documented shortfall).
-4. Fix and define fractional spiral-arm semantics.
-5. Correct probability thresholds only after agreeing whether percentages or current source behavior are authoritative.
-6. Decide whether disconnected travel-lane components are acceptable or whether an optional connectivity step is desired.
-7. Optimize placement and lane construction only after profiling representative 200–1,000-system maps.
+1. Correct and statistically test the star, system-size and planet-type probability buckets.
+2. Replace the fractional spiral-arm slider with a clearly defined integer arm count, or explicitly support fractional semantics without truncation.
+3. Decide whether the Rust test port should use a dedicated MT19937 adapter to match the C++ random engine as closely as possible without changing Moltke's global replay/save RNG.
+4. Compare local-lane density and backbone shortcut lengths against the C++ reference; tune only from measured results.
+5. Profile placement and lane construction at 200–1,000 systems before introducing spatial indexing or other performance optimizations.
 
-No item above has been silently changed as part of this audit unless explicitly marked as part of the test-window/UI work.
+The exact-count/adaptive-spacing and connected-backbone improvements described above have already been implemented in this test branch. They are not yet integrated into the stable production generator.
 
 ## Additional findings in the original Qt/QML application
 
