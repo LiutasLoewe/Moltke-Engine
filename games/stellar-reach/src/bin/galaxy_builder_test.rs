@@ -134,7 +134,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                         ui.heading("GalaxyBuilder Rust port");
                         ui.label("Faithful C++ generator translation · isolated test");
                         ui.separator();
-    
+
                         egui::ComboBox::from_label("Galaxy size")
                             .selected_text(self.size_preset.label())
                             .width(ui.available_width())
@@ -149,7 +149,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                     }
                                 }
                             });
-    
+
                         if self.size_preset == GalaxySizePreset::Custom {
                             ui.add(
                                 egui::Slider::new(
@@ -164,7 +164,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                 self.parameters.system_count
                             ));
                         }
-    
+
                         ui.separator();
                         ui.label("Galaxy dimensions");
                         ui.add(
@@ -177,7 +177,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                 .step_by(100.0)
                                 .text("Height"),
                         );
-    
+
                         ui.separator();
                         egui::ComboBox::from_label("Galaxy shape")
                             .selected_text(self.parameters.shape.label())
@@ -191,7 +191,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                     );
                                 }
                             });
-    
+
                         if self.parameters.shape == PortGalaxyShape::Spiral {
                             ui.add(
                                 egui::Slider::new(&mut self.parameters.spiral_arms, 1.0..=6.0)
@@ -209,24 +209,24 @@ impl eframe::App for GalaxyBuilderTestApp {
                                     .text("Core radius"),
                             );
                         }
-    
+
                         ui.add(
                             egui::Slider::new(&mut self.parameters.edge_radius, 0.5..=1.0)
                                 .step_by(0.05)
                                 .text("Edge radius"),
                         );
-    
+
                         ui.horizontal(|ui| {
                             ui.label("Seed");
                             ui.text_edit_singleline(&mut self.seed_text);
                         });
                         ui.small("Seed 0 generates a new random galaxy each time.");
-    
+
                         ui.checkbox(&mut self.show_lanes, "Show travel lanes");
                         ui.checkbox(&mut self.show_system_names, "Show system names");
                         ui.checkbox(&mut self.show_influence_radius, "Show influence radius");
                         ui.add_space(8.0);
-    
+
                         ui.horizontal(|ui| {
                             let button_width =
                                 (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
@@ -250,7 +250,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                                 self.generate();
                             }
                         });
-    
+
                         ui.separator();
                         ui.heading("Generation result");
                         ui.label(&self.status);
@@ -267,7 +267,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                             ));
                             ui.monospace(format!("Travel lanes: {}", galaxy.travel_lanes.len()));
                         }
-    
+
                         ui.separator();
                         ui.small("The production Stellar Reach generator is not used or modified.");
                     });
