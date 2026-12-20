@@ -12,7 +12,10 @@ use crate::{
 const SEARCH_FIELD_ID: &str = "stellar-reach-system-search";
 const MIN_MAP_ZOOM: f32 = 0.25;
 const MAX_MAP_ZOOM: f32 = 12.0;
-const MIN_SYSTEM_HEX_SCREEN_RADIUS: f32 = 9.5;
+const SYSTEM_STAR_SYMBOL_WORLD_RADIUS: f32 = 6.5;
+const SYSTEM_SELECTION_HEX_WORLD_RADIUS: f32 = 18.0;
+const MIN_SYSTEM_HEX_SCREEN_RADIUS: f32 = 10.0;
+const MAX_SYSTEM_HEX_SCREEN_RADIUS: f32 = 14.0;
 
 fn random_seed() -> u64 {
     let timestamp = SystemTime::now()
@@ -779,11 +782,12 @@ fn draw_galaxy_map(
         );
     }
 
-    let symbol_radius = (scale * crate::MIN_SYSTEM_SPACING as f32 * 0.27).clamp(0.65, 4.0);
-    // Keep the system marker readable when the complete galaxy is fitted to the map.
-    // Its hit-test footprint follows the same screen-space hex used for selection.
-    let system_hex_radius =
-        (crate::MIN_SYSTEM_SPACING as f32 * 0.5 * scale).max(MIN_SYSTEM_HEX_SCREEN_RADIUS);
+    // Keep star rendering independent from the generator's minimum center spacing.
+    let symbol_radius = (scale * SYSTEM_STAR_SYMBOL_WORLD_RADIUS).clamp(0.65, 4.0);
+    // The selected/hovered hex stays readable when zoomed out and has a strict
+    // screen-space cap when zooming in, matching the compact Stellaris-style marker.
+    let system_hex_radius = (SYSTEM_SELECTION_HEX_WORLD_RADIUS * scale)
+        .clamp(MIN_SYSTEM_HEX_SCREEN_RADIUS, MAX_SYSTEM_HEX_SCREEN_RADIUS);
     let system_hit_radius = system_hex_radius;
 
     for system in galaxy.systems() {
