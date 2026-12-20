@@ -294,8 +294,7 @@ impl eframe::App for GalaxyBuilderTestApp {
             ui.separator();
 
             let available = ui.available_size();
-            let (response, painter) =
-                ui.allocate_painter(available, egui::Sense::click_and_drag());
+            let (response, painter) = ui.allocate_painter(available, egui::Sense::click_and_drag());
             let map_rect = response.rect.shrink(14.0);
 
             if response.dragged() {
