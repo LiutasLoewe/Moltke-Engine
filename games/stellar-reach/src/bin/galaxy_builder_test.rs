@@ -1,7 +1,7 @@
 use eframe::egui;
 use stellar_reach::galaxy_builder_port::{
-    GalaxyBuilderPortGenerator, PortGalaxy, PortGalaxyShape, PortGenerationParameters,
-    PortStarType, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT,
+    GalaxyBuilderPortGenerator, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT, PortGalaxy, PortGalaxyShape,
+    PortGenerationParameters, PortStarType,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -106,7 +106,6 @@ impl GalaxyBuilderTestApp {
             }
         }
     }
-
 }
 
 impl eframe::App for GalaxyBuilderTestApp {
@@ -156,11 +155,7 @@ impl eframe::App for GalaxyBuilderTestApp {
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
                         for shape in PortGalaxyShape::ALL {
-                            ui.selectable_value(
-                                &mut self.parameters.shape,
-                                shape,
-                                shape.label(),
-                            );
+                            ui.selectable_value(&mut self.parameters.shape, shape, shape.label());
                         }
                     });
 
@@ -171,11 +166,8 @@ impl eframe::App for GalaxyBuilderTestApp {
                             .text("Spiral arms"),
                     );
                     ui.add(
-                        egui::Slider::new(
-                            &mut self.parameters.spiral_tightness,
-                            0.0..=3.0,
-                        )
-                        .text("Spiral tightness"),
+                        egui::Slider::new(&mut self.parameters.spiral_tightness, 0.0..=3.0)
+                            .text("Spiral tightness"),
                     );
                     ui.add(
                         egui::Slider::new(&mut self.parameters.core_radius, 0.0..=0.8)
@@ -216,7 +208,11 @@ impl eframe::App for GalaxyBuilderTestApp {
                     ui.monospace(format!("Systems: {}", galaxy.systems.len()));
                     ui.monospace(format!(
                         "Planets: {}",
-                        galaxy.systems.iter().map(|system| system.planets.len()).sum::<usize>()
+                        galaxy
+                            .systems
+                            .iter()
+                            .map(|system| system.planets.len())
+                            .sum::<usize>()
                     ));
                     ui.monospace(format!("Travel lanes: {}", galaxy.travel_lanes.len()));
                 }
