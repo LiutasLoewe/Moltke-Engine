@@ -5,7 +5,7 @@
 //! This module is deliberately isolated from Stellar Reach's production generator.
 //! It provides a comparable implementation for tests and visual evaluation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -467,7 +467,7 @@ fn make_cluster_regions(
     let minimum_dimension = parameters.width.min(parameters.height);
 
     for cluster_index in 0..cluster_count {
-        let system_count = base_count + usize::from(cluster_index < remainder);
+        let system_count = base_count + if cluster_index < remainder { 1 } else { 0 };
         let packing_radius = parameters.minimum_system_spacing
             * (system_count as f64 / (std::f64::consts::PI * 0.48)).sqrt()
             * 1.25;
@@ -706,6 +706,7 @@ fn random_unit(rng: &mut DeterministicRng) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn parameters(shape: PortGalaxyShape, system_count: usize) -> PortGenerationParameters {
         PortGenerationParameters {
