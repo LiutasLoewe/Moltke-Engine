@@ -119,6 +119,11 @@ These are application/UI findings, not changes to the procedural generator:
 3. **Two management controls are unfinished.** `ParameterPanel.qml` disables “Manage Systems” with `TODO: Implement system management` and disables “Trade Routes” with `TODO: Implement trade route management`.
 4. **Faction creation needed a documented fix.** `FACTION_CREATION_ENHANCEMENT.md` records a previous issue where faction creation needed to retain a valid reference to its selected homeworld system. The author documents a new ViewModel method, signal changes and a unit test for the homeworld link. This is part of the faction subsystem, not the galaxy-generation port.
 5. **The test suite has some weak/randomized assertions.** `test_planet_generation.cpp::PlanetTypeDistributionIsRealistic` generates one small sample and its final assertion counts every defined planet type into either the “rocky” or “gas giant” group, making the final condition too weak to prove a realistic distribution. `GasGiantsHaveMoreMoons` also bases a statistical expectation on one randomly generated system, so its result can depend heavily on the seed/sample. These tests should use a fixed seed and larger samples with explicit tolerance bands in a later testing pass.
+6. **Faction detail edits are not saved to the model yet.** `FactionDetailView.qml` contains `TODO: Save to model` before it emits the UI update signal.
+7. **Faction resource management is unfinished.** `FactionListItem.qml` and `FactionListItem_New.qml` log the request and contain `TODO: Implement resource management`.
+8. **Faction system types use a placeholder.** `modules/GalaxyFactions/viewmodels/src/SystemViewModel.cpp` comments that the System model does not expose a type property and returns a placeholder pending model support.
+9. **Faction XML export omits homeworld/controlled-system references.** `FactionXMLExporter.qml` contains `TODO: Add homeworld/controlled systems here when system assignment is implemented`.
+10. **Exporting only selected star systems is not implemented.** `ImportExportManager.qml` explicitly reports that selected-system export is unavailable and directs the user to Export All.
 
 ## Porting boundary reminder
 
