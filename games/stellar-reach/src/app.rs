@@ -4,7 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use moltke_core::NodeId;
 
-
 use crate::{
     EmpireState, Galaxy, GalaxyShape, GalaxySize, GameSession, MAX_SYSTEM_COUNT, MIN_SYSTEM_COUNT,
     PlanetType, StarSystem,
