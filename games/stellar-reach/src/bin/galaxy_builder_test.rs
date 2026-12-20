@@ -437,7 +437,10 @@ impl eframe::App for GalaxyBuilderTestApp {
             }
 
             if let Some(selected_id) = self.selected_system_id
-                && let Some(system) = galaxy.systems.iter().find(|system| system.id == selected_id)
+                && let Some(system) = galaxy
+                    .systems
+                    .iter()
+                    .find(|system| system.id == selected_id)
             {
                 map_painter.rect_filled(
                     egui::Rect::from_min_size(
