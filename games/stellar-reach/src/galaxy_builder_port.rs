@@ -472,13 +472,16 @@ fn generate_cluster_galaxy(
         if total_systems_generated >= parameters.system_count {
             break;
         }
-        let cluster_radius = 50.0 + random_unit(rng) * 100.0;
+        let systems_in_this_cluster =
+            systems_per_cluster.min(parameters.system_count - total_systems_generated);
+        let base_cluster_radius = 50.0 + random_unit(rng) * 100.0;
+        let density_scale = (systems_in_this_cluster as f64 / 100.0).sqrt().max(1.0);
+        let cluster_radius = (base_cluster_radius * density_scale)
+            .min(parameters.width.min(parameters.height) * 0.35);
         let cluster_x = cluster_radius
             + random_unit(rng) * (parameters.width - cluster_radius * 2.0);
         let cluster_y = cluster_radius
             + random_unit(rng) * (parameters.height - cluster_radius * 2.0);
-        let systems_in_this_cluster =
-            systems_per_cluster.min(parameters.system_count - total_systems_generated);
         let mut systems_generated = 0_usize;
         let max_attempts = systems_in_this_cluster * MAX_ATTEMPT_MULTIPLIER;
         let mut attempts = 0_usize;
@@ -730,8 +733,9 @@ mod tests {
             params.width = 2_000.0;
             params.height = 2_000.0;
             let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap();
-            assert!(galaxy.systems.len() <= count);
-            assert!(!galaxy.systems.is_empty());
+            assert_eq!(galaxy.systems.len(), count);
+            assert!((MIN_PLACEMENT_DISTANCE..=MIN_SYSTEM_DISTANCE)
+                .contains(&galaxy.effective_min_system_distance));
         }
 
         for count in [0, 9, 1_001] {
@@ -740,6 +744,56 @@ mod tests {
                 GalaxyBuilderPortGenerator::generate(params),
                 Err(PortGenerationError::InvalidSystemCount(_))
             ));
+        }
+    }
+
+    #[test]
+    fn stellaris_presets_generate_exact_counts_for_every_original_shape() {
+        for count in [200, 400, 600, 800, 1_000] {
+            for (shape_index, shape) in PortGalaxyShape::ALL.into_iter().enumerate() {
+                let params = PortGenerationParameters {
+                    system_count: count,
+                    shape,
+                    width: 1_000.0,
+                    height: 1_000.0,
+                    seed: 42 + count as u64 + shape_index as u64,
+                    ..PortGenerationParameters::default()
+                };
+                let galaxy = GalaxyBuilderPortGenerator::generate(params).unwrap_or_else(|error| {
+                    panic!(
+                        "{} with {count} systems failed to generate: {error}",
+                        shape.label()
+                    )
+                });
+
+                assert_eq!(
+                    galaxy.systems.len(),
+                    count,
+                    "{} returned fewer systems than requested",
+                    shape.label()
+                );
+                assert!(
+                    (MIN_PLACEMENT_DISTANCE..=MIN_SYSTEM_DISTANCE)
+                        .contains(&galaxy.effective_min_system_distance)
+                );
+
+                let minimum_distance_squared =
+                    galaxy.effective_min_system_distance.powi(2);
+                for first in 0..galaxy.systems.len() {
+                    for second in (first + 1)..galaxy.systems.len() {
+                        let a = galaxy.systems[first].position;
+                        let b = galaxy.systems[second].position;
+                        let dx = a.x - b.x;
+                        let dy = a.y - b.y;
+                        assert!(
+                            dx * dx + dy * dy + 1e-8 >= minimum_distance_squared,
+                            "{} placed overlapping systems at {} systems",
+                            shape.label(),
+                            count
+                        );
+                    }
+                }
+            }
         }
     }
 
