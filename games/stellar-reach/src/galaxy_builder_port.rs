@@ -16,7 +16,10 @@ const MIN_SYSTEM_DISTANCE: f64 = 50.0;
 const MAX_TRAVEL_LANE_DISTANCE: f64 = 150.0;
 const DEFAULT_GALAXY_WIDTH: f64 = 1_000.0;
 const DEFAULT_GALAXY_HEIGHT: f64 = 1_000.0;
-const MAX_ATTEMPT_MULTIPLIER: usize = 10;
+const MAX_ATTEMPT_MULTIPLIER: usize = 100;
+const MIN_PLACEMENT_DISTANCE: f64 = 8.0;
+const SPACING_RELAXATION_FACTOR: f64 = 0.85;
+const MAX_SPACING_RELAXATION_PASSES: usize = 12;
 
 pub const MIN_SYSTEM_COUNT: usize = 10;
 pub const MAX_SYSTEM_COUNT: usize = 1_000;
@@ -145,6 +148,8 @@ pub struct PortGalaxy {
     pub width: f64,
     pub height: f64,
     pub parameters: PortGenerationParameters,
+    /// Actual hard minimum center-to-center distance after density adaptation.
+    pub effective_min_system_distance: f64,
     pub systems: Vec<PortStarSystem>,
     pub travel_lanes: Vec<PortTravelLane>,
 }
@@ -153,6 +158,11 @@ pub struct PortGalaxy {
 pub enum PortGenerationError {
     InvalidSystemCount(usize),
     InvalidParameter(&'static str),
+    InsufficientPlacement {
+        requested: usize,
+        generated: usize,
+        minimum_distance: f64,
+    },
 }
 
 impl fmt::Display for PortGenerationError {
@@ -165,6 +175,14 @@ impl fmt::Display for PortGenerationError {
             Self::InvalidParameter(name) => {
                 write!(formatter, "invalid generation parameter: {name}")
             }
+            Self::InsufficientPlacement {
+                requested,
+                generated,
+                minimum_distance,
+            } => write!(
+                formatter,
+                "could place only {generated} of {requested} systems with a minimum spacing of {minimum_distance:.2}"
+            ),
         }
     }
 }
@@ -191,7 +209,8 @@ impl GalaxyBuilderPortGenerator {
         parameters.seed = seed;
 
         let mut rng = DeterministicRng::seeded(seed);
-        let positions = generate_system_positions(&mut rng, parameters);
+        let (positions, effective_min_system_distance) =
+            generate_system_positions(&mut rng, parameters)?;
         let mut systems = Vec::with_capacity(positions.len());
 
         for (index, position) in positions.into_iter().enumerate() {
@@ -219,6 +238,7 @@ impl GalaxyBuilderPortGenerator {
             width: parameters.width,
             height: parameters.height,
             parameters,
+            effective_min_system_distance,
             systems,
             travel_lanes,
         })
@@ -255,18 +275,60 @@ fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortG
 fn generate_system_positions(
     rng: &mut DeterministicRng,
     parameters: PortGenerationParameters,
+) -> Result<(Vec<PortPosition>, f64), PortGenerationError> {
+    let map_area = parameters.width * parameters.height;
+    let per_system_area = map_area / parameters.system_count as f64;
+    let mut minimum_distance =
+        (per_system_area.sqrt() * 0.9).min(MIN_SYSTEM_DISTANCE).max(MIN_PLACEMENT_DISTANCE);
+    let mut last_generated = 0;
+
+    for pass in 0..=MAX_SPACING_RELAXATION_PASSES {
+        let mut attempt_rng = rng.clone();
+        let positions =
+            generate_system_positions_at_spacing(&mut attempt_rng, parameters, minimum_distance);
+
+        if positions.len() == parameters.system_count {
+            *rng = attempt_rng;
+            return Ok((positions, minimum_distance));
+        }
+
+        last_generated = positions.len();
+        if pass == MAX_SPACING_RELAXATION_PASSES
+            || minimum_distance <= MIN_PLACEMENT_DISTANCE
+        {
+            break;
+        }
+
+        minimum_distance =
+            (minimum_distance * SPACING_RELAXATION_FACTOR).max(MIN_PLACEMENT_DISTANCE);
+    }
+
+    Err(PortGenerationError::InsufficientPlacement {
+        requested: parameters.system_count,
+        generated: last_generated,
+        minimum_distance,
+    })
+}
+
+fn generate_system_positions_at_spacing(
+    rng: &mut DeterministicRng,
+    parameters: PortGenerationParameters,
+    minimum_distance: f64,
 ) -> Vec<PortPosition> {
     match parameters.shape {
-        PortGalaxyShape::Spiral => generate_spiral_galaxy(rng, parameters),
-        PortGalaxyShape::Elliptical => generate_elliptical_galaxy(rng, parameters),
-        PortGalaxyShape::Ring => generate_ring_galaxy(rng, parameters),
-        PortGalaxyShape::Cluster => generate_cluster_galaxy(rng, parameters),
+        PortGalaxyShape::Spiral => generate_spiral_galaxy(rng, parameters, minimum_distance),
+        PortGalaxyShape::Elliptical => {
+            generate_elliptical_galaxy(rng, parameters, minimum_distance)
+        }
+        PortGalaxyShape::Ring => generate_ring_galaxy(rng, parameters, minimum_distance),
+        PortGalaxyShape::Cluster => generate_cluster_galaxy(rng, parameters, minimum_distance),
     }
 }
 
 fn generate_spiral_galaxy(
     rng: &mut DeterministicRng,
     parameters: PortGenerationParameters,
+    minimum_distance: f64,
 ) -> Vec<PortPosition> {
     let center_x = parameters.width / 2.0;
     let center_y = parameters.height / 2.0;
@@ -312,8 +374,7 @@ fn generate_spiral_galaxy(
             };
 
             if is_in_bounds(position, parameters)
-                && (is_valid_system_position(&positions, position)
-                    || attempts > parameters.system_count * 3)
+                && is_valid_system_position(&positions, position, minimum_distance)
             {
                 positions.push(position);
                 systems_generated += 1;
@@ -333,6 +394,7 @@ fn generate_spiral_galaxy(
 fn generate_elliptical_galaxy(
     rng: &mut DeterministicRng,
     parameters: PortGenerationParameters,
+    minimum_distance: f64,
 ) -> Vec<PortPosition> {
     let center_x = parameters.width / 2.0;
     let center_y = parameters.height / 2.0;
@@ -352,8 +414,7 @@ fn generate_elliptical_galaxy(
         };
 
         if is_in_bounds(position, parameters)
-            && (is_valid_system_position(&positions, position)
-                || attempts > parameters.system_count * 5)
+            && is_valid_system_position(&positions, position, minimum_distance)
         {
             positions.push(position);
         }
@@ -366,6 +427,7 @@ fn generate_elliptical_galaxy(
 fn generate_ring_galaxy(
     rng: &mut DeterministicRng,
     parameters: PortGenerationParameters,
+    minimum_distance: f64,
 ) -> Vec<PortPosition> {
     let center_x = parameters.width / 2.0;
     let center_y = parameters.height / 2.0;
@@ -386,8 +448,7 @@ fn generate_ring_galaxy(
         };
 
         if is_in_bounds(position, parameters)
-            && (is_valid_system_position(&positions, position)
-                || attempts > parameters.system_count * 5)
+            && is_valid_system_position(&positions, position, minimum_distance)
         {
             positions.push(position);
         }
@@ -400,6 +461,7 @@ fn generate_ring_galaxy(
 fn generate_cluster_galaxy(
     rng: &mut DeterministicRng,
     parameters: PortGenerationParameters,
+    minimum_distance: f64,
 ) -> Vec<PortPosition> {
     let number_of_clusters = 3 + (random_int_0_100(rng) % 4) as usize;
     let systems_per_cluster = parameters.system_count.div_ceil(number_of_clusters);
@@ -410,9 +472,11 @@ fn generate_cluster_galaxy(
         if total_systems_generated >= parameters.system_count {
             break;
         }
-        let cluster_x = random_unit(rng) * parameters.width;
-        let cluster_y = random_unit(rng) * parameters.height;
         let cluster_radius = 50.0 + random_unit(rng) * 100.0;
+        let cluster_x = cluster_radius
+            + random_unit(rng) * (parameters.width - cluster_radius * 2.0);
+        let cluster_y = cluster_radius
+            + random_unit(rng) * (parameters.height - cluster_radius * 2.0);
         let systems_in_this_cluster =
             systems_per_cluster.min(parameters.system_count - total_systems_generated);
         let mut systems_generated = 0_usize;
@@ -429,8 +493,7 @@ fn generate_cluster_galaxy(
             };
 
             if is_in_bounds(position, parameters)
-                && (is_valid_system_position(&positions, position)
-                    || attempts > systems_in_this_cluster * 5)
+                && is_valid_system_position(&positions, position, minimum_distance)
             {
                 positions.push(position);
                 systems_generated += 1;
@@ -450,11 +513,16 @@ fn is_in_bounds(position: PortPosition, parameters: PortGenerationParameters) ->
         && position.y < parameters.height
 }
 
-fn is_valid_system_position(positions: &[PortPosition], candidate: PortPosition) -> bool {
+fn is_valid_system_position(
+    positions: &[PortPosition],
+    candidate: PortPosition,
+    minimum_distance: f64,
+) -> bool {
+    let minimum_distance_squared = minimum_distance * minimum_distance;
     positions.iter().all(|existing| {
         let dx = existing.x - candidate.x;
         let dy = existing.y - candidate.y;
-        (dx * dx + dy * dy).sqrt() >= MIN_SYSTEM_DISTANCE
+        dx * dx + dy * dy >= minimum_distance_squared
     })
 }
 
@@ -819,11 +887,13 @@ mod tests {
         let existing = [PortPosition { x: 100.0, y: 100.0 }];
         assert!(!is_valid_system_position(
             &existing,
-            PortPosition { x: 149.9, y: 100.0 }
+            PortPosition { x: 149.9, y: 100.0 },
+            MIN_SYSTEM_DISTANCE,
         ));
         assert!(is_valid_system_position(
             &existing,
-            PortPosition { x: 150.0, y: 100.0 }
+            PortPosition { x: 150.0, y: 100.0 },
+            MIN_SYSTEM_DISTANCE,
         ));
     }
 
