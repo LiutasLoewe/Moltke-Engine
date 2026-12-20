@@ -303,13 +303,11 @@ impl eframe::App for GalaxyBuilderTestApp {
             }
 
             if response.hovered() {
-                let (scroll_delta, pointer_position) = context.input(|input| {
-                    (input.raw_scroll_delta.y, input.pointer.hover_pos())
-                });
+                let (scroll_delta, pointer_position) =
+                    context.input(|input| (input.raw_scroll_delta.y, input.pointer.hover_pos()));
                 if scroll_delta.abs() > f32::EPSILON {
                     let old_zoom = self.map_zoom;
-                    let new_zoom =
-                        (old_zoom * (scroll_delta * 0.002).exp()).clamp(0.1, 5.0);
+                    let new_zoom = (old_zoom * (scroll_delta * 0.002).exp()).clamp(0.1, 5.0);
                     if let Some(pointer) = pointer_position {
                         let pointer_offset = pointer - map_rect.center();
                         self.map_pan = pointer_offset
