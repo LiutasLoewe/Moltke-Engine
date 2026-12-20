@@ -59,6 +59,7 @@ The Rust test branch now contains a first, explicitly separated improvement phas
 - The effective minimum spacing is stored in the generated galaxy and displayed in the test window.
 - Spiral progress is sampled in randomized order within each arm, and arm spread grows with the requested population per arm to prevent dense arms from blocking fixed placement slots.
 - Original local nearest-neighbour lanes remain; a deterministic Prim minimum-spanning tree adds missing bidirectional backbone links so every system is reachable. Backbone lanes are highlighted separately and may exceed the original 150-unit local-lane limit.
+- Star-type, system-size and planet-type probabilities use exact 0–99 percentage buckets matching the documented distributions. The original C++ inclusive 0–100 off-by-one behavior is corrected; unrelated random ranges for counts, moons and cluster numbers are unchanged.
 
 These algorithmic changes are experimental and isolated to this branch. The C++ source remains the reference for comparison. The C++ random engine is represented with Moltke's deterministic RNG, so the Rust port is seed-reproducible but is not expected to produce byte-for-byte identical coordinates for the same numeric seed.
 
