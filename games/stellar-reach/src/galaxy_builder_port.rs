@@ -278,9 +278,8 @@ fn generate_system_positions(
 ) -> Result<(Vec<PortPosition>, f64), PortGenerationError> {
     let map_area = parameters.width * parameters.height;
     let per_system_area = map_area / parameters.system_count as f64;
-    let mut minimum_distance = (per_system_area.sqrt() * 0.9)
-        .min(MIN_SYSTEM_DISTANCE)
-        .max(MIN_PLACEMENT_DISTANCE);
+    let mut minimum_distance =
+        (per_system_area.sqrt() * 0.9).clamp(MIN_PLACEMENT_DISTANCE, MIN_SYSTEM_DISTANCE);
     let mut last_generated = 0;
 
     for pass in 0..=MAX_SPACING_RELAXATION_PASSES {
