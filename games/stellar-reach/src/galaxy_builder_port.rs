@@ -342,6 +342,7 @@ fn generate_spiral_galaxy(
 
     for arm in 0..spiral_arm_count {
         let systems_in_this_arm = systems_per_arm + if arm < remaining_systems { 1 } else { 0 };
+        let arm_density_scale = (systems_in_this_arm as f64 / 150.0).sqrt().max(1.0);
         let mut systems_generated_in_arm = 0_usize;
         let mut attempts = 0_usize;
         let max_attempts = systems_in_this_arm * MAX_ATTEMPT_MULTIPLIER;
@@ -358,8 +359,10 @@ fn generate_spiral_galaxy(
                 minimum_radius + (maximum_radius - minimum_radius) * arm_progress.powf(0.8);
             let base_angle = TAU * arm as f64 / parameters.spiral_arms;
             let spiral_angle = base_angle + arm_progress * parameters.spiral_tightness * TAU;
-            let random_angle_offset = (random_unit(rng) - 0.5) * 0.2;
-            let random_radius_offset = (random_unit(rng) - 0.5) * (maximum_radius * 0.05);
+            let random_angle_offset =
+                (random_unit(rng) - 0.5) * 0.2 * arm_density_scale;
+            let random_radius_offset =
+                (random_unit(rng) - 0.5) * (maximum_radius * 0.05 * arm_density_scale);
             let final_angle = spiral_angle + random_angle_offset;
             let final_radius = radius + random_radius_offset;
             let position = PortPosition {
