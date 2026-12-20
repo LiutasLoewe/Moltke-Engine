@@ -126,10 +126,9 @@ impl eframe::App for GalaxyBuilderTestApp {
                             if ui
                                 .selectable_value(&mut self.size_preset, preset, preset.label())
                                 .changed()
+                                && let Some(count) = preset.system_count()
                             {
-                                if let Some(count) = preset.system_count() {
-                                    self.parameters.system_count = count;
-                                }
+                                self.parameters.system_count = count;
                             }
                         }
                     });
