@@ -225,9 +225,7 @@ impl GalaxyBuilderPortGenerator {
     }
 }
 
-fn validate_parameters(
-    parameters: PortGenerationParameters,
-) -> Result<(), PortGenerationError> {
+fn validate_parameters(parameters: PortGenerationParameters) -> Result<(), PortGenerationError> {
     if !(MIN_SYSTEM_COUNT..=MAX_SYSTEM_COUNT).contains(&parameters.system_count) {
         return Err(PortGenerationError::InvalidSystemCount(parameters.system_count));
     }
@@ -317,10 +315,6 @@ fn generate_spiral_galaxy(
                 positions.push(position);
                 systems_generated += 1;
                 system_in_arm += 1;
-            } else if is_in_bounds(position, parameters) {
-                // The original C++ loop retries this slot with a fresh random offset.
-            } else {
-                // The original C++ loop retries this slot when a candidate is out of bounds.
             }
 
             attempts += 1;
@@ -637,7 +631,7 @@ fn random_range(rng: &mut DeterministicRng, upper_exclusive: u64) -> u64 {
 }
 
 fn random_unit(rng: &mut DeterministicRng) -> f64 {
-    random_range(rng, 1_000_001) as f64 / 1_000_000.0
+    random_range(rng, 1_000_000) as f64 / 1_000_000.0
 }
 
 #[cfg(test)]
