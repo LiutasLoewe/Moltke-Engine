@@ -1106,11 +1106,7 @@ fn add_hyperlanes(
 
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
-        if !hyperlane_stays_outside_core(
-            positions[from],
-            positions[to],
-            core_exclusion_radius,
-        ) {
+        if !hyperlane_stays_outside_core(positions[from], positions[to], core_exclusion_radius) {
             return Err(GalaxyError::HyperlaneNetworkDisconnected);
         }
 
@@ -1202,7 +1198,7 @@ impl std::fmt::Display for GalaxyError {
                 "could not place all star systems without overlap: placed {placed} of {requested}"
             ),
             Self::HyperlaneNetworkDisconnected => formatter.write_str(
-                "could not connect every star system without crossing the galactic core"
+                "could not connect every star system without crossing the galactic core",
             ),
             Self::Graph(error) => write!(formatter, "galaxy graph error: {error:?}"),
         }
@@ -1419,7 +1415,12 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{shape:?} route generation failed: {error}"));
             let positions = positions(&galaxy);
 
-            for edge in galaxy.graph().edges().values().filter(|edge| edge.from < edge.to) {
+            for edge in galaxy
+                .graph()
+                .edges()
+                .values()
+                .filter(|edge| edge.from < edge.to)
+            {
                 let from = positions[(edge.from.0 - 1) as usize];
                 let to = positions[(edge.to.0 - 1) as usize];
                 assert!(
