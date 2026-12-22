@@ -129,7 +129,7 @@ impl RenderSettings {
             ("border width", self.border_width_px),
             ("edge width", self.edge_width_px),
         ] {
-            if !value.is_finite() || value < 0.0 || value > 256.0 {
+            if !(0.0..=256.0).contains(&value) {
                 return Err(RendererError::InvalidSize(name));
             }
         }
@@ -204,6 +204,16 @@ pub struct MapMesh {
     visible_node_count: usize,
     visible_edge_count: usize,
     background_rgba: [u8; 4],
+    view: Option<MapView>,
+}
+
+/// How map coordinates were placed on screen, kept so clicks can be mapped back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MapView {
+    center: [f64; 2],
+    /// Normalized device units per map unit, after fitting and zoom.
+    scale: [f64; 2],
+    offset: [f64; 2],
 }
 
 impl MapMesh {
@@ -236,6 +246,18 @@ impl MapMesh {
     pub fn node_positions(&self) -> &BTreeMap<NodeId, [f32; 2]> {
         &self.node_positions
     }
+
+    /// Converts normalized device coordinates back to map `x`/`y`, including
+    /// the current camera. Returns `None` when the drawn layout has no unique
+    /// map coordinates: isometric maps, empty maps, and maps with nodes that
+    /// have no position.
+    pub fn map_position(&self, ndc: [f32; 2]) -> Option<[f64; 2]> {
+        let view = self.view?;
+        Some([
+            view.center[0] + (f64::from(ndc[0]) - view.offset[0]) / view.scale[0],
+            view.center[1] - (f64::from(ndc[1]) - view.offset[1]) / view.scale[1],
+        ])
+    }
 }
 
 /// Converts a presentation snapshot to a stable triangle mesh. Nodes without
@@ -252,7 +274,23 @@ pub fn build_map_mesh(
     }
 
     let projected = projected_positions(snapshot, settings.projection)?;
-    let mut positions = fit_positions(projected, viewport);
+    let (mut positions, fit) = fit_positions(projected, viewport);
+    let view = fit
+        .filter(|_| {
+            settings.projection == MapProjection::TopDown
+                && snapshot.nodes.iter().all(|node| node.position.is_some())
+        })
+        .map(|(center, scale)| {
+            let zoom = f64::from(settings.camera_zoom);
+            MapView {
+                center,
+                scale: [
+                    scale * zoom * 2.0 / f64::from(viewport[0]),
+                    scale * zoom * 2.0 / f64::from(viewport[1]),
+                ],
+                offset: settings.camera_offset.map(f64::from),
+            }
+        });
     for position in positions.values_mut() {
         position[0] = position[0] * settings.camera_zoom + settings.camera_offset[0];
         position[1] = position[1] * settings.camera_zoom + settings.camera_offset[1];
@@ -341,6 +379,7 @@ pub fn build_map_mesh(
         visible_node_count,
         visible_edge_count,
         background_rgba: settings.background_rgba,
+        view,
     })
 }
 
@@ -397,12 +436,15 @@ fn projected_positions(
     Ok(result)
 }
 
+/// Fits points into the viewport. Also returns the map center and the scale in
+/// pixels per map unit, or `None` for an empty map.
+#[allow(clippy::type_complexity)]
 fn fit_positions(
     points: BTreeMap<NodeId, [f64; 2]>,
     viewport: [u32; 2],
-) -> BTreeMap<NodeId, [f32; 2]> {
+) -> (BTreeMap<NodeId, [f32; 2]>, Option<([f64; 2], f64)>) {
     if points.is_empty() {
-        return BTreeMap::new();
+        return (BTreeMap::new(), None);
     }
     let min_x = points
         .values()
@@ -441,7 +483,7 @@ fn fit_positions(
     let half_width = f64::from(viewport[0]) * 0.5;
     let half_height = f64::from(viewport[1]) * 0.5;
 
-    points
+    let positions = points
         .into_iter()
         .map(|(id, point)| {
             let pixel_x = (point[0] - center_x) * scale + half_width;
@@ -452,7 +494,8 @@ fn fit_positions(
             ];
             (id, ndc)
         })
-        .collect()
+        .collect();
+    (positions, Some(([center_x, center_y], scale)))
 }
 
 fn push_segment(
@@ -780,6 +823,38 @@ mod tests {
         )
         .validate(&module)
         .expect("shader module passes validation");
+    }
+
+    #[test]
+    fn map_positions_invert_the_drawn_layout_under_any_camera() {
+        let snapshot = MapRenderSnapshot {
+            mode: MapModeId::new("political").expect("valid mode ID"),
+            tick: Tick(0),
+            nodes: vec![node(1, 180, 160), node(2, 430, 210), node(3, -90, 470)],
+            edges: Vec::new(),
+        };
+        for (camera_zoom, camera_offset) in [(1.0, [0.0, 0.0]), (3.5, [0.4, -0.7])] {
+            let settings = RenderSettings {
+                camera_zoom,
+                camera_offset,
+                ..RenderSettings::default()
+            };
+            let mesh = build_map_mesh(&snapshot, [900, 500], settings).expect("valid mesh");
+            for node in &snapshot.nodes {
+                let expected = node.position.expect("positioned node");
+                let actual = mesh
+                    .map_position(mesh.node_positions()[&node.id])
+                    .expect("top-down map");
+                assert!((actual[0] - expected.x as f64).abs() < 0.01, "{actual:?}");
+                assert!((actual[1] - expected.y as f64).abs() < 0.01, "{actual:?}");
+            }
+        }
+        let isometric = RenderSettings {
+            projection: MapProjection::Isometric,
+            ..RenderSettings::default()
+        };
+        let mesh = build_map_mesh(&snapshot, [900, 500], isometric).expect("valid mesh");
+        assert_eq!(mesh.map_position([0.0, 0.0]), None);
     }
 
     #[test]

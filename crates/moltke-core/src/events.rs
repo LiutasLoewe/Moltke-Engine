@@ -7,8 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct EventId(String);
+
+impl TryFrom<String> for EventId {
+    type Error = EventStateError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
 
 impl EventId {
     pub fn new(value: impl Into<String>) -> Result<Self, EventStateError> {

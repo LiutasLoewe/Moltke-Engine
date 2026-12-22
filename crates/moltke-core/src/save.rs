@@ -7,6 +7,11 @@ const SAVE_FORMAT_V4: u32 = 4;
 const SAVE_FORMAT_V5: u32 = 5;
 const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[derive(Deserialize)]
+struct SaveHeader {
+    format_version: u32,
+}
+
 #[derive(Serialize, Deserialize)]
 struct SaveEnvelope {
     format_version: u32,
@@ -31,13 +36,17 @@ impl Simulation {
 
     /// Loads a save only after checking its format version and state invariants.
     pub fn from_save_json(source: &str) -> Result<Self, SaveError> {
-        let mut envelope: SaveEnvelope = serde_json::from_str(source).map_err(SaveError::Json)?;
+        // Read the version on its own first: a newer format may not fit the
+        // current structs, and "unsupported version" is the useful error then.
+        let SaveHeader { format_version } =
+            serde_json::from_str(source).map_err(SaveError::Json)?;
         if !matches!(
-            envelope.format_version,
+            format_version,
             SAVE_FORMAT_V3 | SAVE_FORMAT_V4 | SAVE_FORMAT_V5 | SAVE_FORMAT_VERSION
         ) {
-            return Err(SaveError::UnsupportedFormat(envelope.format_version));
+            return Err(SaveError::UnsupportedFormat(format_version));
         }
+        let mut envelope: SaveEnvelope = serde_json::from_str(source).map_err(SaveError::Json)?;
         // Version 4 adds event runtime state; version 5 adds the game calendar;
         // version 6 adds generic entities. Older saves deserialize with default
         // values for newer fields and upgrade when next written.
@@ -151,6 +160,14 @@ mod tests {
                     .expect("valid upgraded save JSON");
             assert_eq!(upgraded["format_version"], Value::from(SAVE_FORMAT_VERSION));
         }
+    }
+
+    #[test]
+    fn newer_saves_with_an_unknown_layout_report_their_version() {
+        assert!(matches!(
+            Simulation::from_save_json(r#"{"format_version": 99, "world": []}"#),
+            Err(SaveError::UnsupportedFormat(99))
+        ));
     }
 
     #[test]

@@ -11,8 +11,16 @@ pub struct EntityId(pub u64);
 #[serde(transparent)]
 pub struct ModifierId(pub u64);
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct StatId(String);
+
+impl TryFrom<String> for StatId {
+    type Error = ModifierError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
 
 impl StatId {
     pub fn new(value: impl Into<String>) -> Result<Self, ModifierError> {
@@ -76,6 +84,15 @@ pub enum ModifierError {
     ArithmeticOverflow,
     CorruptIndex,
 }
+
+impl std::fmt::Display for ModifierError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid modifier data: {self:?}")
+    }
+}
+
+impl std::error::Error for ModifierError {}
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct CacheKey {
     target: EntityId,
@@ -84,7 +101,7 @@ struct CacheKey {
 }
 
 /// Ordered modifier store. Derived cache entries are excluded from saves.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ModifierSet {
     modifiers: BTreeMap<ModifierId, Modifier>,
     #[serde(skip, default)]
@@ -94,6 +111,16 @@ pub struct ModifierSet {
     #[serde(skip, default)]
     cache: BTreeMap<CacheKey, Fixed>,
 }
+
+/// Compares modifiers only. The cache depends on which stats were read, so two
+/// identical simulation states could otherwise compare as different.
+impl PartialEq for ModifierSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.modifiers == other.modifiers
+    }
+}
+
+impl Eq for ModifierSet {}
 
 impl ModifierSet {
     pub fn add(&mut self, modifier: Modifier) -> Result<(), ModifierError> {
@@ -275,5 +302,30 @@ impl ModifierSet {
     fn clear_cache(&mut self) {
         self.cache.clear();
         self.cache_tick = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_a_stat_does_not_change_equality() {
+        let stat = StatId::new("tax").expect("valid stat ID");
+        let mut set = ModifierSet::default();
+        set.add(Modifier {
+            id: ModifierId(1),
+            target: EntityId(1),
+            stat: stat.clone(),
+            kind: ModifierKind::Additive,
+            value: Fixed::ONE,
+            source: "test".to_owned(),
+            expires_at: None,
+        })
+        .expect("valid modifier");
+        let untouched = set.clone();
+        set.evaluate(EntityId(1), &stat, Fixed::ONE, Tick(0))
+            .expect("evaluate");
+        assert_eq!(set, untouched);
     }
 }

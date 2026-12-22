@@ -85,6 +85,10 @@ impl QueuedCommand {
             action,
         }
     }
+
+    pub(crate) fn order_key(&self) -> (Tick, PlayerId, u64) {
+        (self.tick, self.player_id, self.sequence)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

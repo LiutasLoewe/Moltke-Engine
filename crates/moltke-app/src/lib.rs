@@ -12,9 +12,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TICKS_PER_FRAME_LIMIT: u32 = 8;
+/// Longest pause between two frames that still counts as game time. Without a
+/// limit, a hidden window or a sleeping laptop would leave a backlog that the
+/// game then races through at full speed.
+const MAX_FRAME_TIME: Duration = Duration::from_millis(250);
+const IDLE_REPAINT_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioCountry {
@@ -279,13 +284,16 @@ pub struct MoltkeApp {
 
 impl MoltkeApp {
     pub fn new(creation_context: &eframe::CreationContext<'_>) -> Self {
-        let scenario = ScenarioDocument::demo();
         let gpu_target_format = creation_context
             .wgpu_render_state
             .as_ref()
             .map(|state| state.target_format);
+        Self::with_target_format(gpu_target_format)
+    }
+
+    fn with_target_format(gpu_target_format: Option<eframe::wgpu::TextureFormat>) -> Self {
         let mut app = Self {
-            scenario,
+            scenario: ScenarioDocument::demo(),
             simulation: Simulation::new(7),
             clock: FixedStepClock::new(2).expect("positive tick rate"),
             last_frame: Instant::now(),
@@ -359,9 +367,20 @@ impl MoltkeApp {
             self.error = Some(format!("Szenario konnte nicht geladen werden: {error:?}"));
             return;
         }
-        if let Err(error) = simulation.step() {
-            self.error = Some(format!("Szenario konnte nicht gestartet werden: {error:?}"));
-            return;
+        match simulation.step() {
+            Ok(outcomes) => {
+                if let Some(error) = outcomes
+                    .into_iter()
+                    .find_map(|outcome| outcome.result.err())
+                {
+                    self.error = Some(format!("Szenario konnte nicht gestartet werden: {error:?}"));
+                    return;
+                }
+            }
+            Err(error) => {
+                self.error = Some(format!("Szenario konnte nicht gestartet werden: {error:?}"));
+                return;
+            }
         }
         self.next_sequence = sequence;
         self.simulation = simulation;
@@ -381,6 +400,7 @@ impl MoltkeApp {
         match self.simulation.schedule_command(command) {
             Ok(()) => {
                 self.next_sequence = next_sequence;
+                self.error = None;
                 true
             }
             Err(error) => {
@@ -447,48 +467,46 @@ impl MoltkeApp {
         if from == to {
             return;
         }
-        let Some(next) = self
+        // Add only the directions that are missing, so connecting two
+        // neighbors twice does not pile up duplicate borders.
+        let missing: Vec<_> = [(from, to), (to, from)]
+            .into_iter()
+            .filter(|(start, end)| {
+                !self
+                    .scenario
+                    .graph
+                    .edges()
+                    .values()
+                    .any(|edge| edge.from == *start && edge.to == *end)
+            })
+            .collect();
+        let mut last_id = self
             .scenario
             .graph
             .edges()
             .keys()
             .map(|id| id.0)
             .max()
-            .unwrap_or(0)
-            .checked_add(1)
-        else {
-            self.error = Some("Keine freie Grenz-/Kanten-ID mehr verfügbar.".to_owned());
-            return;
-        };
-        let Some(reverse_id) = next.checked_add(1) else {
-            self.error = Some("Keine freie Grenz-/Kanten-ID mehr verfügbar.".to_owned());
-            return;
-        };
+            .unwrap_or(0);
         let mut graph = self.scenario.graph.clone();
-        let forward = graph.add_edge(MapEdge {
-            id: EdgeId(next),
-            from,
-            to,
-            base_cost: 1,
-            tags: BTreeSet::new(),
-        });
-        if let Err(error) = forward {
-            self.error = Some(format!(
-                "Verbindung konnte nicht erstellt werden: {error:?}"
-            ));
-            return;
-        }
-        if let Err(error) = graph.add_edge(MapEdge {
-            id: EdgeId(reverse_id),
-            from: to,
-            to: from,
-            base_cost: 1,
-            tags: BTreeSet::new(),
-        }) {
-            self.error = Some(format!(
-                "Rückverbindung konnte nicht erstellt werden: {error:?}"
-            ));
-            return;
+        for (start, end) in missing {
+            let Some(id) = last_id.checked_add(1) else {
+                self.error = Some("Keine freie Grenz-/Kanten-ID mehr verfügbar.".to_owned());
+                return;
+            };
+            last_id = id;
+            if let Err(error) = graph.add_edge(MapEdge {
+                id: EdgeId(id),
+                from: start,
+                to: end,
+                base_cost: 1,
+                tags: BTreeSet::new(),
+            }) {
+                self.error = Some(format!(
+                    "Verbindung konnte nicht erstellt werden: {error:?}"
+                ));
+                return;
+            }
         }
         self.scenario.graph = graph;
         *self.simulation.state_mut().map_graph_mut() = self.scenario.graph.clone();
@@ -499,6 +517,9 @@ impl MoltkeApp {
             Ok(contents) => match ScenarioDocument::from_json(&contents) {
                 Ok(scenario) => {
                     self.scenario = scenario;
+                    self.selected_node = None;
+                    self.selected_province = None;
+                    self.pending_connection = None;
                     self.reset_simulation();
                 }
                 Err(error) => self.error = Some(error),
@@ -654,6 +675,11 @@ impl MoltkeApp {
             return;
         };
         let map_mesh = self.map_mesh(ui, rect, &snapshot);
+        let clicked = response
+            .clicked()
+            .then(|| response.interact_pointer_pos())
+            .flatten()
+            .map(|pointer| (pointer, map_coordinates(pointer, rect, map_mesh.as_ref())));
         let positions: BTreeMap<_, _> = if let Some(mesh) = &map_mesh {
             mesh.node_positions()
                 .iter()
@@ -766,10 +792,8 @@ impl MoltkeApp {
                 });
             }
         }
-        if response.clicked()
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            self.handle_map_click(pointer, rect, &positions);
+        if let Some((pointer, map_position)) = clicked {
+            self.handle_map_click(pointer, map_position, &positions);
         }
     }
 
@@ -793,14 +817,12 @@ impl MoltkeApp {
     fn handle_map_click(
         &mut self,
         pointer: Pos2,
-        rect: Rect,
+        map_position: (i64, i64),
         positions: &BTreeMap<moltke_core::NodeId, Pos2>,
     ) {
         match self.tool {
             EditorTool::AddProvince if self.editor_mode => {
-                let x = ((pointer.x - rect.left()) / rect.width() * 1_000.0).round() as i64;
-                let y = ((pointer.y - rect.top()) / rect.height() * 700.0).round() as i64;
-                self.add_province_at((x, y));
+                self.add_province_at(map_position);
             }
             EditorTool::Connect if self.editor_mode => {
                 if let Some(node) = nearest_node(pointer, positions) {
@@ -828,93 +850,10 @@ impl MoltkeApp {
         ui.heading("Inspektor");
         if let Some(province_id) = self.selected_province {
             ui.label(format!("Provinz {}", province_id.0));
-            let Some(province) = self.scenario.provinces.get(&province_id).cloned() else {
-                ui.label("Keine Szenariodaten für diese Provinz.");
-                return;
-            };
-            if self.editor_mode {
-                let mut selected_owner = province.owner;
-                egui::ComboBox::from_label("Eigentümer")
-                    .selected_text(
-                        selected_owner
-                            .and_then(|id| self.scenario.countries.get(&id))
-                            .map(|country| country.tag.clone())
-                            .unwrap_or_else(|| "Neutral".to_owned()),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut selected_owner, None, "Neutral");
-                        for country in self.scenario.countries.values() {
-                            ui.selectable_value(
-                                &mut selected_owner,
-                                Some(country.id),
-                                &country.tag,
-                            );
-                        }
-                    });
-                if selected_owner != province.owner {
-                    if !self.queue_action(CommandAction::TransferProvince {
-                        province_id,
-                        new_owner: selected_owner,
-                    }) {
-                        return;
-                    }
-                    if let Some(item) = self.scenario.provinces.get_mut(&province_id) {
-                        item.owner = selected_owner;
-                    }
-                }
-                if let Some(item) = self.scenario.provinces.get_mut(&province_id) {
-                    ui.add(
-                        egui::DragValue::new(&mut item.starting_value)
-                            .range(0..=1_000_000)
-                            .prefix("Startwert "),
-                    );
-                }
+            if self.scenario.provinces.contains_key(&province_id) {
+                self.province_inspector(ui, province_id);
             } else {
-                let owner = province
-                    .owner
-                    .and_then(|id| self.scenario.countries.get(&id))
-                    .map(|country| country.tag.as_str())
-                    .unwrap_or("Neutral");
-                ui.label(format!("Eigentümer: {owner}"));
-                ui.label(format!("Startwert: {}", province.starting_value));
-            }
-            let view = UiDataView {
-                fields: vec![
-                    UiField {
-                        key: "province.owner".to_owned(),
-                        value: UiValue::Text(
-                            province
-                                .owner
-                                .and_then(|id| self.scenario.countries.get(&id))
-                                .map(|country| country.tag.clone())
-                                .unwrap_or_else(|| "Neutral".to_owned()),
-                        ),
-                        tooltip: Some(TooltipNode {
-                            title_key: "province.owner.tooltip".to_owned(),
-                            value: Some(UiValue::Text("Szenario-Eigentümer".to_owned())),
-                            children: vec![TooltipNode {
-                                title_key: "province.id.tooltip".to_owned(),
-                                value: Some(UiValue::Integer(i64::from(province_id.0))),
-                                children: Vec::new(),
-                            }],
-                        }),
-                    },
-                    UiField {
-                        key: "province.starting_value".to_owned(),
-                        value: UiValue::Integer(province.starting_value),
-                        tooltip: None,
-                    },
-                ],
-            };
-            if view.validate().is_ok() {
-                ui.label("Datenbindung aktiv (Hover über Felder für Details).");
-                for field in view.fields {
-                    ui.horizontal(|ui| {
-                        ui.label(&field.key);
-                        ui.label(format!("{:?}", field.value))
-                            .on_hover_ui(|ui| render_tooltip(ui, field.tooltip.as_ref()));
-                    });
-                }
+                ui.label("Keine Szenariodaten für diese Provinz.");
             }
         } else {
             ui.label("Klicke auf eine Provinz in der Karte.");
@@ -947,6 +886,92 @@ impl MoltkeApp {
                     self.add_country();
                 }
             });
+        }
+    }
+
+    fn province_inspector(&mut self, ui: &mut egui::Ui, province_id: ProvinceId) {
+        let Some(province) = self.scenario.provinces.get(&province_id).cloned() else {
+            return;
+        };
+        if self.editor_mode {
+            let mut selected_owner = province.owner;
+            egui::ComboBox::from_label("Eigentümer")
+                .selected_text(
+                    selected_owner
+                        .and_then(|id| self.scenario.countries.get(&id))
+                        .map(|country| country.tag.clone())
+                        .unwrap_or_else(|| "Neutral".to_owned()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut selected_owner, None, "Neutral");
+                    for country in self.scenario.countries.values() {
+                        ui.selectable_value(&mut selected_owner, Some(country.id), &country.tag);
+                    }
+                });
+            if selected_owner != province.owner {
+                if !self.queue_action(CommandAction::TransferProvince {
+                    province_id,
+                    new_owner: selected_owner,
+                }) {
+                    return;
+                }
+                if let Some(item) = self.scenario.provinces.get_mut(&province_id) {
+                    item.owner = selected_owner;
+                }
+            }
+            if let Some(item) = self.scenario.provinces.get_mut(&province_id) {
+                ui.add(
+                    egui::DragValue::new(&mut item.starting_value)
+                        .range(0..=1_000_000)
+                        .prefix("Startwert "),
+                );
+            }
+        } else {
+            let owner = province
+                .owner
+                .and_then(|id| self.scenario.countries.get(&id))
+                .map(|country| country.tag.as_str())
+                .unwrap_or("Neutral");
+            ui.label(format!("Eigentümer: {owner}"));
+            ui.label(format!("Startwert: {}", province.starting_value));
+        }
+        let view = UiDataView {
+            fields: vec![
+                UiField {
+                    key: "province.owner".to_owned(),
+                    value: UiValue::Text(
+                        province
+                            .owner
+                            .and_then(|id| self.scenario.countries.get(&id))
+                            .map(|country| country.tag.clone())
+                            .unwrap_or_else(|| "Neutral".to_owned()),
+                    ),
+                    tooltip: Some(TooltipNode {
+                        title_key: "province.owner.tooltip".to_owned(),
+                        value: Some(UiValue::Text("Szenario-Eigentümer".to_owned())),
+                        children: vec![TooltipNode {
+                            title_key: "province.id.tooltip".to_owned(),
+                            value: Some(UiValue::Integer(i64::from(province_id.0))),
+                            children: Vec::new(),
+                        }],
+                    }),
+                },
+                UiField {
+                    key: "province.starting_value".to_owned(),
+                    value: UiValue::Integer(province.starting_value),
+                    tooltip: None,
+                },
+            ],
+        };
+        if view.validate().is_ok() {
+            ui.label("Datenbindung aktiv (Hover über Felder für Details).");
+            for field in view.fields {
+                ui.horizontal(|ui| {
+                    ui.label(&field.key);
+                    ui.label(format!("{:?}", field.value))
+                        .on_hover_ui(|ui| render_tooltip(ui, field.tooltip.as_ref()));
+                });
+            }
         }
     }
 
@@ -1032,12 +1057,27 @@ impl MoltkeApp {
                 self.pending_connection = None;
             }
         });
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        // A paused game only needs redrawing on input, plus a slow refresh that
+        // picks up errors reported by the GPU callback.
+        ctx.request_repaint_after(if self.clock.is_paused() {
+            IDLE_REPAINT_INTERVAL
+        } else {
+            Duration::from_millis(16)
+        });
     }
 
     fn advance_one_tick(&mut self) {
         match self.simulation.step() {
-            Ok(_) => self.error = None,
+            // Leave an earlier message alone: clearing it on every tick would
+            // hide load and save errors before anyone can read them.
+            Ok(outcomes) => {
+                if let Some(error) = outcomes
+                    .into_iter()
+                    .find_map(|outcome| outcome.result.err())
+                {
+                    self.error = Some(format!("Command fehlgeschlagen: {error:?}"));
+                }
+            }
             Err(error) => {
                 self.error = Some(format!("Tick konnte nicht ausgeführt werden: {error:?}"))
             }
@@ -1054,13 +1094,21 @@ impl MoltkeApp {
 
 impl eframe::App for MoltkeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw(ctx);
+    }
+}
+
+impl MoltkeApp {
+    fn draw(&mut self, ctx: &egui::Context) {
         if let Ok(mut gpu_error) = self.gpu_render_error.lock()
             && let Some(message) = gpu_error.take()
         {
             self.error = Some(message);
         }
         let now = Instant::now();
-        let elapsed = now.saturating_duration_since(self.last_frame);
+        let elapsed = now
+            .saturating_duration_since(self.last_frame)
+            .min(MAX_FRAME_TIME);
         self.last_frame = now;
         if let Err(error) = self.clock.accumulate(elapsed) {
             self.error = Some(format!("Tick-Pacer Fehler: {error:?}"));
@@ -1086,8 +1134,15 @@ impl eframe::App for MoltkeApp {
                     self.save_scenario();
                 }
             });
+            let mut dismissed = false;
             if let Some(error) = &self.error {
-                ui.colored_label(Color32::LIGHT_RED, error);
+                ui.horizontal(|ui| {
+                    dismissed = ui.small_button("Schließen").clicked();
+                    ui.colored_label(Color32::LIGHT_RED, error);
+                });
+            }
+            if dismissed {
+                self.error = None;
             }
         });
         egui::SidePanel::right("inspector")
@@ -1117,6 +1172,22 @@ fn color_for_id(id: u32) -> [u8; 4] {
         75 + (value as u8 % 130),
         255,
     ]
+}
+
+/// Map coordinates under the pointer, matching how the map is drawn. Falls back
+/// to the fixed canvas grid while there is no drawn map to measure against.
+fn map_coordinates(pointer: Pos2, rect: Rect, mesh: Option<&MapMesh>) -> (i64, i64) {
+    let ndc = [
+        2.0 * (pointer.x - rect.center().x) / rect.width(),
+        -2.0 * (pointer.y - rect.center().y) / rect.height(),
+    ];
+    match mesh.and_then(|mesh| mesh.map_position(ndc)) {
+        Some([x, y]) => (x.round() as i64, y.round() as i64),
+        None => (
+            ((pointer.x - rect.left()) / rect.width() * 1_000.0).round() as i64,
+            ((pointer.y - rect.top()) / rect.height() * 700.0).round() as i64,
+        ),
+    }
 }
 
 fn canvas_position(position: Option<Position3>, id: u32, rect: Rect) -> Pos2 {
@@ -1164,5 +1235,83 @@ mod tests {
             .expect("province")
             .node = moltke_core::NodeId(999);
         assert!(scenario.validate().is_err());
+    }
+
+    fn app() -> MoltkeApp {
+        MoltkeApp::with_target_format(None)
+    }
+
+    #[test]
+    fn placed_provinces_land_under_the_pointer_when_the_view_is_moved() {
+        let mut app = app();
+        app.editor_mode = true;
+        app.tool = EditorTool::AddProvince;
+        let rect = Rect::from_min_size(Pos2::new(40.0, 60.0), Vec2::new(900.0, 500.0));
+        let mesh = |app: &MoltkeApp| {
+            let settings = RenderSettings {
+                camera_zoom: 2.0,
+                camera_offset: [0.3, -0.2],
+                ..RenderSettings::default()
+            };
+            let snapshot = app.current_snapshot().expect("snapshot");
+            build_map_mesh(&snapshot, [900, 500], settings).expect("mesh")
+        };
+        let pointer = Pos2::new(560.0, 330.0);
+        let position = map_coordinates(pointer, rect, Some(&mesh(&app)));
+        app.handle_map_click(pointer, position, &BTreeMap::new());
+
+        let node = app.selected_node.expect("new province is selected");
+        let ndc = mesh(&app).node_positions()[&node];
+        let drawn = Pos2::new(
+            rect.center().x + ndc[0] * rect.width() * 0.5,
+            rect.center().y - ndc[1] * rect.height() * 0.5,
+        );
+        assert!(drawn.distance(pointer) < 4.0, "{drawn:?} != {pointer:?}");
+    }
+
+    #[test]
+    fn connecting_neighbors_again_adds_only_missing_directions() {
+        let mut app = app();
+        let (north, east) = (moltke_core::NodeId(1), moltke_core::NodeId(2));
+        app.connect_nodes(north, east);
+        assert_eq!(app.scenario.graph.edges().len(), 6);
+        app.connect_nodes(east, north);
+        assert_eq!(app.scenario.graph.edges().len(), 6);
+    }
+
+    #[test]
+    fn errors_stay_visible_while_the_game_runs_and_failed_commands_are_shown() {
+        let mut app = app();
+        app.file_path = "does/not/exist.json".to_owned();
+        app.load_scenario();
+        let error = app.error.clone();
+        assert!(error.is_some());
+        app.advance_one_tick();
+        assert_eq!(app.error, error);
+
+        assert!(app.queue_action(CommandAction::AddProvince {
+            province_id: ProvinceId(1),
+            owner: None,
+        }));
+        assert_eq!(app.error, None);
+        app.advance_one_tick();
+        assert!(
+            app.error
+                .is_some_and(|error| error.contains("DuplicateProvince"))
+        );
+    }
+
+    #[test]
+    fn whole_window_renders_in_both_modes_without_a_gpu() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        for editor_mode in [false, true] {
+            app.editor_mode = editor_mode;
+            for selected in [Some(ProvinceId(1)), Some(ProvinceId(99)), None] {
+                app.selected_province = selected;
+                let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw(ctx));
+                assert_eq!(app.error, None);
+            }
+        }
     }
 }

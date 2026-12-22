@@ -375,7 +375,6 @@ pub fn generate_grid(config: GridConfig, seed: u64) -> Result<GeneratedGrid, Map
             }
         }
     }
-    drop(add_pair);
     graph.validate().map_err(MapImportError::Graph)?;
     Ok(GeneratedGrid {
         graph,
@@ -489,3 +488,135 @@ impl fmt::Display for MapImportError {
 }
 
 impl std::error::Error for MapImportError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: Rgb = Rgb(255, 0, 0);
+    const BLUE: Rgb = Rgb(0, 0, 255);
+    const SEA: Rgb = Rgb(0, 0, 0);
+
+    fn region(id: u32, movement_cost: u32) -> RegionDefinition {
+        RegionDefinition {
+            node: MapNode {
+                id: NodeId(id),
+                key: format!("region_{id}"),
+                position: None,
+                tags: BTreeSet::new(),
+            },
+            movement_cost,
+        }
+    }
+
+    fn palette() -> BTreeMap<Rgb, RegionDefinition> {
+        BTreeMap::from([(RED, region(1, 2)), (BLUE, region(2, 5))])
+    }
+
+    fn raster(width: u32, pixels: &[Rgb]) -> RgbRaster {
+        RgbRaster {
+            width,
+            height: pixels.len() as u32 / width,
+            pixels: pixels.to_vec(),
+        }
+    }
+
+    #[test]
+    fn region_import_finds_borders_centers_costs_and_heights() {
+        let raster = raster(4, &[RED, RED, BLUE, SEA, RED, RED, BLUE, SEA]);
+        let heights = [10, 10, 40, 0, 20, 20, 60, 0];
+        let map = import_region_map(&raster, &palette(), Some(SEA), Some(&heights), 100)
+            .expect("valid map");
+
+        let edges: Vec<_> = map
+            .graph
+            .edges()
+            .values()
+            .map(|edge| (edge.id.0, edge.from.0, edge.to.0, edge.base_cost))
+            .collect();
+        assert_eq!(edges, [(100, 1, 2, 5), (101, 2, 1, 2)]);
+        assert_eq!(map.average_height_by_node[&NodeId(1)], 15);
+        assert_eq!(map.average_height_by_node[&NodeId(2)], 50);
+        assert_eq!(
+            map.graph.nodes()[&NodeId(2)].position,
+            Some(Position3 { x: 2, y: 0, z: 50 })
+        );
+        assert_eq!(map.node_by_pixel[3], None);
+    }
+
+    #[test]
+    fn regions_separated_by_background_are_not_neighbors() {
+        let map = import_region_map(
+            &raster(3, &[RED, SEA, BLUE]),
+            &palette(),
+            Some(SEA),
+            None,
+            0,
+        )
+        .expect("valid map");
+        assert!(map.graph.edges().is_empty());
+    }
+
+    #[test]
+    fn region_import_rejects_inconsistent_input() {
+        let import = |raster: &RgbRaster, heights: Option<&[i32]>| {
+            import_region_map(raster, &palette(), Some(SEA), heights, 0)
+        };
+        assert!(matches!(
+            import(&raster(2, &[RED, Rgb(1, 2, 3)]), None),
+            Err(MapImportError::UnknownColor(Rgb(1, 2, 3)))
+        ));
+        assert!(matches!(
+            import(&raster(2, &[RED, RED]), None),
+            Err(MapImportError::RegionHasNoPixels(BLUE))
+        ));
+        assert!(matches!(
+            import(&raster(2, &[RED, BLUE]), Some(&[1])),
+            Err(MapImportError::HeightCountMismatch { .. })
+        ));
+        let mut truncated = raster(2, &[RED, BLUE]);
+        truncated.pixels.pop();
+        assert!(matches!(
+            import(&truncated, None),
+            Err(MapImportError::PixelCountMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn grids_are_reproducible_and_connect_expected_neighbors() {
+        let config = GridConfig {
+            width: 4,
+            height: 3,
+            first_node_id: 10,
+            first_edge_id: 0,
+            wrap_x: false,
+            wrap_y: false,
+        };
+        let grid = generate_grid(config, 7).expect("valid grid");
+        assert_eq!(grid, generate_grid(config, 7).expect("valid grid"));
+        assert_ne!(
+            grid.terrain_by_node,
+            generate_grid(config, 8)
+                .expect("valid grid")
+                .terrain_by_node
+        );
+        // 3 * 3 horizontal and 4 * 2 vertical links, in both directions.
+        assert_eq!(grid.graph.edges().len(), 34);
+
+        let wrapped = GridConfig {
+            wrap_x: true,
+            wrap_y: true,
+            ..config
+        };
+        // Every node now has a right and a lower neighbor.
+        let wrapped = generate_grid(wrapped, 7).expect("valid grid");
+        assert_eq!(wrapped.graph.edges().len(), 48);
+        let path = wrapped
+            .graph
+            .shortest_path(NodeId(10), NodeId(13), &BTreeMap::new())
+            .expect("valid nodes")
+            .expect("connected grid");
+        assert_eq!(path.nodes.first(), Some(&NodeId(10)));
+        assert_eq!(path.nodes.last(), Some(&NodeId(13)));
+    }
+}

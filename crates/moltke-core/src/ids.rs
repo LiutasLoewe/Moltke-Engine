@@ -25,8 +25,16 @@ pub struct PlayerId(pub u32);
 
 /// A content-facing country key normalized to 2-8 uppercase ASCII letters or digits.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct CountryTag(String);
+
+impl TryFrom<String> for CountryTag {
+    type Error = InvalidCountryTag;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
 
 impl CountryTag {
     pub fn new(value: impl Into<String>) -> Result<Self, InvalidCountryTag> {
@@ -68,3 +76,24 @@ impl fmt::Display for InvalidCountryTag {
 }
 
 impl std::error::Error for InvalidCountryTag {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EventId, StatId};
+
+    #[test]
+    fn identifiers_from_files_are_validated_and_keep_their_plain_format() {
+        assert_eq!(
+            serde_json::from_str::<CountryTag>("\"NTH\"").expect("valid tag"),
+            CountryTag::new("NTH").expect("valid tag")
+        );
+        assert_eq!(
+            serde_json::to_string(&CountryTag::new("NTH").expect("valid tag")).expect("serialize"),
+            "\"NTH\""
+        );
+        assert!(serde_json::from_str::<CountryTag>("\"north\"").is_err());
+        assert!(serde_json::from_str::<StatId>("\"Tax Income\"").is_err());
+        assert!(serde_json::from_str::<EventId>("\"9 lives\"").is_err());
+    }
+}
