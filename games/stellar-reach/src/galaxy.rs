@@ -602,7 +602,7 @@ impl Galaxy {
             homeworld.habitable = true;
         }
 
-        add_hyperlanes(&mut graph, &positions)?;
+        add_hyperlanes(&mut graph, &positions, core_exclusion_radius)?;
         graph.validate().map_err(GalaxyError::Graph)?;
 
         Ok(Self {
@@ -941,23 +941,53 @@ fn generate_planet_features(
     features
 }
 
-fn retain_two_nearest(nearest: &mut [Option<(u64, usize)>; 2], candidate: (u64, usize)) {
-    if nearest[0].is_none_or(|current| candidate < current) {
-        nearest[1] = nearest[0];
-        nearest[0] = Some(candidate);
-    } else if nearest[1].is_none_or(|current| candidate < current) {
-        nearest[1] = Some(candidate);
+fn retain_three_nearest(nearest: &mut [Option<(u64, usize)>; 3], candidate: (u64, usize)) {
+    for index in 0..nearest.len() {
+        if nearest[index].is_none_or(|current| candidate < current) {
+            for shift in (index + 1..nearest.len()).rev() {
+                nearest[shift] = nearest[shift - 1];
+            }
+            nearest[index] = Some(candidate);
+            break;
+        }
     }
 }
 
-/// Adds a deterministic dense Prim MST over a subset of positions.
+/// Checks the closest point on a straight hyperlane segment, not just its
+/// endpoints. Both systems can be outside the core while their connecting line
+/// still cuts directly through it.
+fn hyperlane_stays_outside_core(
+    start: Position3,
+    end: Position3,
+    core_exclusion_radius: i64,
+) -> bool {
+    let start_x = start.x as f64;
+    let start_y = start.y as f64;
+    let delta_x = (end.x - start.x) as f64;
+    let delta_y = (end.y - start.y) as f64;
+    let length_squared = delta_x * delta_x + delta_y * delta_y;
+    let along = if length_squared <= f64::EPSILON {
+        0.0
+    } else {
+        (-(start_x * delta_x + start_y * delta_y) / length_squared).clamp(0.0, 1.0)
+    };
+    let closest_x = start_x + along * delta_x;
+    let closest_y = start_y + along * delta_y;
+    let core_radius = core_exclusion_radius as f64;
+    closest_x * closest_x + closest_y * closest_y >= core_radius * core_radius
+}
+
+/// Adds a deterministic Prim MST using only edges that stay outside the core.
+/// Returns false rather than silently inserting a forbidden cross-core route
+/// when the safe candidate graph is disconnected.
 fn connect_minimum_spanning_tree(
     members: &[usize],
     positions: &[Position3],
+    core_exclusion_radius: i64,
     connections: &mut BTreeSet<(usize, usize)>,
-) {
+) -> bool {
     if members.len() < 2 {
-        return;
+        return true;
     }
 
     let mut selected = vec![false; members.len()];
@@ -966,10 +996,12 @@ fn connect_minimum_spanning_tree(
     best_distance[0] = 0;
 
     for _ in 0..members.len() {
-        let current = (0..members.len())
-            .filter(|index| !selected[*index])
+        let Some(current) = (0..members.len())
+            .filter(|index| !selected[*index] && best_distance[*index] != u64::MAX)
             .min_by_key(|index| (best_distance[*index], *index))
-            .expect("a spanning-tree iteration has an unselected member");
+        else {
+            return false;
+        };
         selected[current] = true;
 
         if let Some(parent) = best_parent[current] {
@@ -979,9 +1011,16 @@ fn connect_minimum_spanning_tree(
         }
 
         for target in 0..members.len() {
-            if selected[target] {
+            if selected[target]
+                || !hyperlane_stays_outside_core(
+                    positions[members[current]],
+                    positions[members[target]],
+                    core_exclusion_radius,
+                )
+            {
                 continue;
             }
+
             let distance =
                 distance_squared(positions[members[current]], positions[members[target]]);
             if distance < best_distance[target]
@@ -993,23 +1032,36 @@ fn connect_minimum_spanning_tree(
             }
         }
     }
+
+    true
 }
 
-fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), GalaxyError> {
+fn add_hyperlanes(
+    graph: &mut MapGraph,
+    positions: &[Position3],
+    core_exclusion_radius: i64,
+) -> Result<(), GalaxyError> {
     if positions.len() < 2 {
         return Ok(());
     }
 
-    // Build the local network from each system's two nearest systems across the
-    // complete galaxy. This keeps links on nearby arms/ring segments instead of
-    // forcing systems into Euclidean centroid clusters.
+    // Three local neighbours create a less chain-like network. Every candidate
+    // is checked before it can become a lane, including links on opposite arms.
     let mut connections = BTreeSet::new();
-    let mut nearest_neighbors = vec![[None, None]; positions.len()];
+    let mut nearest_neighbors = vec![[None, None, None]; positions.len()];
     for left in 0..positions.len() {
         for right in (left + 1)..positions.len() {
+            if !hyperlane_stays_outside_core(
+                positions[left],
+                positions[right],
+                core_exclusion_radius,
+            ) {
+                continue;
+            }
+
             let distance = distance_squared(positions[left], positions[right]);
-            retain_two_nearest(&mut nearest_neighbors[left], (distance, right));
-            retain_two_nearest(&mut nearest_neighbors[right], (distance, left));
+            retain_three_nearest(&mut nearest_neighbors[left], (distance, right));
+            retain_three_nearest(&mut nearest_neighbors[right], (distance, left));
         }
     }
 
@@ -1019,13 +1071,19 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
         }
     }
 
-    // A global minimum-spanning backbone guarantees reachability without the
-    // long centroid-to-centroid jumps produced by spatial constellation buckets.
+    // The global backbone is also core-aware. It can connect different arms by
+    // following the sparse inner bridge band, but it may never cross the core.
     let all_systems = (0..positions.len()).collect::<Vec<_>>();
     let mut backbone = BTreeSet::new();
-    connect_minimum_spanning_tree(&all_systems, positions, &mut backbone);
+    if !connect_minimum_spanning_tree(
+        &all_systems,
+        positions,
+        core_exclusion_radius,
+        &mut backbone,
+    ) {
+        return Err(GalaxyError::HyperlaneNetworkDisconnected);
+    }
 
-    // Keep only the longest backbone links visually marked as strategic highways.
     let mut ranked_backbone = backbone
         .iter()
         .map(|(from, to)| {
@@ -1048,6 +1106,14 @@ fn add_hyperlanes(graph: &mut MapGraph, positions: &[Position3]) -> Result<(), G
 
     let mut next_edge_id = 1_u32;
     for (from, to) in connections {
+        if !hyperlane_stays_outside_core(
+            positions[from],
+            positions[to],
+            core_exclusion_radius,
+        ) {
+            return Err(GalaxyError::HyperlaneNetworkDisconnected);
+        }
+
         let distance = integer_sqrt(distance_squared(positions[from], positions[to]));
         let cost = u32::try_from(distance / 40 + 1).unwrap_or(u32::MAX).max(1);
         let mut tags = BTreeSet::from(["hyperlane".to_owned()]);
@@ -1110,6 +1176,7 @@ pub enum GalaxyError {
         placed: usize,
         requested: usize,
     },
+    HyperlaneNetworkDisconnected,
     Graph(GraphError),
 }
 
@@ -1133,6 +1200,9 @@ impl std::fmt::Display for GalaxyError {
             Self::SpatialPackingFailed { placed, requested } => write!(
                 formatter,
                 "could not place all star systems without overlap: placed {placed} of {requested}"
+            ),
+            Self::HyperlaneNetworkDisconnected => formatter.write_str(
+                "could not connect every star system without crossing the galactic core"
             ),
             Self::Graph(error) => write!(formatter, "galaxy graph error: {error:?}"),
         }
@@ -1336,9 +1406,30 @@ mod tests {
             "highways should remain a sparse subset of all hyperlanes"
         );
         assert!(
-            all_edges > galaxy.systems().len() * 2,
-            "nearest-neighbor links should form a dense local network"
+            all_edges > galaxy.systems().len() * 3,
+            "three-neighbor links should form a varied local network"
         );
+    }
+
+    #[test]
+    fn hyperlanes_never_cross_the_empty_galactic_core_for_any_shape() {
+        for shape in GalaxyShape::ALL {
+            let count = shape.minimum_system_count().max(400);
+            let galaxy = Galaxy::generate_with_shape(20261222, count, shape)
+                .unwrap_or_else(|error| panic!("{shape:?} route generation failed: {error}"));
+            let positions = positions(&galaxy);
+
+            for edge in galaxy.graph().edges().values().filter(|edge| edge.from < edge.to) {
+                let from = positions[(edge.from.0 - 1) as usize];
+                let to = positions[(edge.to.0 - 1) as usize];
+                assert!(
+                    hyperlane_stays_outside_core(from, to, galaxy.core_exclusion_radius()),
+                    "{shape:?} hyperlane {:?} -> {:?} passes through the galactic core",
+                    edge.from,
+                    edge.to
+                );
+            }
+        }
     }
 
     #[test]
