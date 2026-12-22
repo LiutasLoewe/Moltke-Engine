@@ -29,8 +29,9 @@ The desktop application starts a seeded campaign backed by Moltke's \`Campaign\`
 - Habitable-zone bounds vary by stellar class and influence the chance of habitable planets; multiple-star systems use a lower stability factor.
 - Worlds receive class-appropriate planetary features and a chance of environmental or geological modifiers.
 - Two habitable continental starting worlds are guaranteed so the initial empires can always be created.
-- Hyperlanes are built from each system's two nearest neighbors across the complete galaxy, so local connections follow the nearby spiral arms, ring segments or spokes rather than an artificial Euclidean constellation partition.
-- A global minimum-spanning backbone guarantees that every system remains reachable. Only the longest backbone links (roughly one in twelve) are marked as strategic `highway` routes.
+- Hyperlanes start from each system's three nearest safe neighbors, producing a less chain-like local network than a fixed two-link rule.
+- Every candidate and every global-backbone edge is checked against the closest point of its full line segment; a lane may never cross the central exclusion radius.
+- A core-aware minimum-spanning backbone guarantees reachability when a safe path exists. If the safe candidate graph is disconnected, generation reports an explicit error instead of drawing a forbidden shortcut through the core. Only the longest safe backbone links (roughly one in twelve) are marked as strategic `highway` routes.
 - Hyperlane costs reflect the physical distance between systems, and every connection is stored bidirectionally in Moltke's `MapGraph`.
 
 ### Generator references
@@ -123,7 +124,7 @@ See [GALAXY_BUILDER_PORT_AUDIT.md](GALAXY_BUILDER_PORT_AUDIT.md) for a feature-b
 ### Simulation and verification
 
 - Each new galaxy receives an automatically generated internal seed; the seed is available in the collapsed Advanced / debug section for reproducibility, but players do not need to enter one.
-- Tests cover deterministic generation, all ten galaxy shapes, concentrated spiral/ring placement, non-overlapping system spacing, local hyperlane lengths, bidirectional highway tags, graph connectivity, 1,500-system generation, valid homeworlds, non-overlapping territories, and campaign reset behavior.
+- Tests cover deterministic generation, all ten galaxy shapes, concentrated spiral/ring placement, non-overlapping system spacing, core-clear hyperlane segments for every shape, local hyperlane lengths, three-neighbor network density, bidirectional highway tags, graph connectivity, 1,500-system generation, valid homeworlds, non-overlapping territories, and campaign reset behavior.
 
 ## Build and run
 
