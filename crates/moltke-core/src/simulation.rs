@@ -54,6 +54,13 @@ impl Simulation {
     /// and scripted effects so a duplicate or past-tick order cannot leave a
     /// partially queued effect list.
     pub fn schedule_commands(&mut self, commands: Vec<QueuedCommand>) -> Result<(), QueueError> {
+        // Large batches look up queued orders in a set; scanning the queue once
+        // per command would make scheduling quadratic.
+        let queued: BTreeSet<_> = if commands.len() > 1 {
+            self.queue.iter().map(QueuedCommand::order_key).collect()
+        } else {
+            BTreeSet::new()
+        };
         let mut batch = BTreeSet::new();
         for command in &commands {
             if command.tick <= self.state.tick {
@@ -62,14 +69,13 @@ impl Simulation {
                     requested: command.tick,
                 });
             }
-            let key = (command.tick, command.player_id, command.sequence);
-            if !batch.insert(key)
-                || self.queue.iter().any(|queued| {
-                    queued.tick == command.tick
-                        && queued.player_id == command.player_id
-                        && queued.sequence == command.sequence
-                })
-            {
+            let key = command.order_key();
+            let already_queued = if commands.len() > 1 {
+                queued.contains(&key)
+            } else {
+                self.queue.iter().any(|other| other.order_key() == key)
+            };
+            if already_queued || !batch.insert(key) {
                 return Err(QueueError::DuplicateOrder {
                     tick: command.tick,
                     player_id: command.player_id,
@@ -398,4 +404,43 @@ pub(crate) enum LoadValidationError {
     InvalidQueuedEventCooldown,
     InvalidQueuedEventResolution,
     InvalidQueuedEntityData(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::EntityId;
+
+    fn create(tick: u64, sequence: u64) -> QueuedCommand {
+        QueuedCommand::new(
+            Tick(tick),
+            PlayerId(1),
+            sequence,
+            CommandAction::CreateEntity {
+                entity_id: EntityId(sequence + 1),
+            },
+        )
+    }
+
+    #[test]
+    fn duplicate_orders_are_rejected_without_queuing_part_of_a_batch() {
+        let mut simulation = Simulation::new(1);
+        simulation
+            .schedule_commands((0..10).map(|sequence| create(1, sequence)).collect())
+            .expect("unique batch");
+        for batch in [
+            vec![create(1, 3)],
+            vec![create(1, 20), create(1, 3)],
+            vec![create(1, 20), create(1, 20)],
+        ] {
+            assert!(matches!(
+                simulation.schedule_commands(batch),
+                Err(QueueError::DuplicateOrder { .. })
+            ));
+            assert_eq!(simulation.queued_commands().len(), 10);
+        }
+        simulation
+            .schedule_command(create(2, 3))
+            .expect("the same sequence is free on another tick");
+    }
 }

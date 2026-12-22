@@ -17,7 +17,7 @@ The 1.0 direction is a complete engine workflow for an original reference strate
 - Version 6 JSON simulation saves with migration from versions 3 through 5.
 - TOML package manifests, stable dependency resolution, a layered virtual filesystem, override diagnostics, and localization fallback.
 - A deterministic TOML system schedule, validated Rust runtime handlers, and a content fingerprint covering effective mounted paths, sources, and bytes.
-- Lua 5.4 command execution against read-only country/province snapshots, isolated VMs, disabled implicit randomness, memory caps, and instruction budgets.
+- Lua 5.4 command execution against read-only country/province snapshots, isolated VMs without file, process, or clock access, a fixed table iteration order, memory caps, and instruction budgets.
 - Initial optional diplomacy, economy, population, and unit-movement state, plus deterministic parallel utility scoring.
 - Optional trade-route logistics, deterministic battle resolution, peace offers with territorial transfer terms, technology prerequisites, mission progress, and observer/performance measurement types.
 - `Campaign::advance_tick` coordinates event evaluation, core commands, and enabled gameplay modules in a fixed phase order. Economy changes are planned before commit so arithmetic errors do not leave partial production or population consumption.
@@ -45,6 +45,7 @@ Requires Rust 1.88 or newer (the Lua 5.4 bindings set this minimum). From the re
 
 ```sh
 cargo check --workspace --all-targets
+cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

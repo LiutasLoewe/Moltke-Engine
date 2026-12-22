@@ -108,8 +108,13 @@ effects = [{ SetCountryStability = { country_id = 1, stability_bp = 6500 } }]
 
 ## Safety and determinism
 
-- Lua uses `mlua` with Lua 5.4, a memory cap, an instruction budget, and no implicit `math.random`/`math.randomseed`.
+- Lua uses `mlua` with Lua 5.4, a memory cap, and an instruction budget. Only the `table`, `string`, `math`, and `utf8` libraries are loaded. `os`, `io`, `package`/`require`, `debug`, `coroutine`, `load`, `loadfile`, `dofile`, `collectgarbage`, `string.dump`, and `math.random`/`math.randomseed` do not exist, and precompiled bytecode is rejected.
+- `pairs` and `next` visit keys in a fixed order: numbers, then strings, then booleans, each ascending. Stock Lua uses a different order on every run. Tables with other key types (tables, functions) raise an error when iterated. `table.sort` is stable.
+- `tostring` and `string.format` return the type name for tables and functions instead of a memory address.
+- Running out of instructions ends the script. `pcall` and `xpcall` cannot catch it. `__gc` metamethods are not available, because Lua runs finalizers without instruction checks.
+- `xpcall` runs its handler after the failed call has returned.
+- Known limits: one call into a built-in function counts as a single instruction, so a costly `string.find` pattern on a very long string is bounded only by the memory cap. Floating-point functions such as `math.sin` can differ between platforms; use integers or `value_raw` for simulation values.
 - Simulation script chunks use isolated VMs; persistent Lua globals cannot leak across runs.
-- Filesystem, process, operating-system, network, debug, and native-module access are not part of the host API.
+- Filesystem, process, operating-system, network, debug, and native-module access are not available to scripts.
 - Host code must validate every command and must not expose mutable core references.
 - The current Lua snapshot is intentionally small. Mod-controlled AI, UI extensions, automatic game-specific hook emission, hot reload, and multiplayer script compatibility are still unimplemented.

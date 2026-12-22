@@ -305,13 +305,13 @@ impl Campaign {
     }
 
     pub fn from_save_json(source: &str) -> Result<Self, CampaignSaveError> {
+        let CampaignSaveHeader { format_version } =
+            serde_json::from_str(source).map_err(CampaignSaveError::Json)?;
+        if format_version != CAMPAIGN_SAVE_VERSION {
+            return Err(CampaignSaveError::UnsupportedFormat(format_version));
+        }
         let envelope: CampaignSaveEnvelope =
             serde_json::from_str(source).map_err(CampaignSaveError::Json)?;
-        if envelope.format_version != CAMPAIGN_SAVE_VERSION {
-            return Err(CampaignSaveError::UnsupportedFormat(
-                envelope.format_version,
-            ));
-        }
         let simulation = Simulation::from_save_json(&envelope.simulation_json)
             .map_err(CampaignSaveError::Core)?;
         envelope
@@ -368,6 +368,11 @@ impl fmt::Display for CampaignTickError {
 
 impl std::error::Error for CampaignTickError {}
 
+#[derive(Deserialize)]
+struct CampaignSaveHeader {
+    format_version: u32,
+}
+
 #[derive(Serialize, Deserialize)]
 struct CampaignSaveEnvelope {
     format_version: u32,
@@ -378,8 +383,16 @@ struct CampaignSaveEnvelope {
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct ResourceId(String);
+
+impl TryFrom<String> for ResourceId {
+    type Error = GameplayError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
 
 impl ResourceId {
     pub fn new(value: impl Into<String>) -> Result<Self, GameplayError> {
@@ -791,10 +804,21 @@ impl DiplomacyState {
         Ok(())
     }
 
+    fn is_counterattack(&self, battle: &Battle) -> bool {
+        self.wars.get(&battle.war_id).is_some_and(|war| {
+            war.defenders.contains(&battle.attacker) || war.attackers.contains(&battle.defender)
+        })
+    }
+
     pub fn end_war(&mut self, war_id: u64) -> Result<War, GameplayError> {
-        self.wars
+        let war = self
+            .wars
             .remove(&war_id)
-            .ok_or(GameplayError::UnknownWar(war_id))
+            .ok_or(GameplayError::UnknownWar(war_id))?;
+        // Offers for a finished war can no longer be accepted, and keeping them
+        // would make the campaign state invalid and block saving.
+        self.peace_offers.retain(|_, offer| offer.war_id != war_id);
+        Ok(war)
     }
 
     pub fn propose_peace(&mut self, offer: PeaceOffer) -> Result<(), GameplayError> {
@@ -823,7 +847,7 @@ impl DiplomacyState {
             .peace_offers
             .remove(&offer_id)
             .ok_or(GameplayError::UnknownPeaceOffer(offer_id))?;
-        self.wars.remove(&offer.war_id);
+        self.end_war(offer.war_id)?;
         Ok(offer)
     }
 
@@ -862,7 +886,7 @@ impl DiplomacyState {
         for transfer in transfers {
             let _ = territories.set_owner(transfer.node, transfer.recipient);
         }
-        self.wars.remove(&offer.war_id);
+        self.end_war(offer.war_id)?;
         Ok(offer)
     }
 
@@ -1247,38 +1271,37 @@ impl LogisticsState {
                 })
                 .min()
                 .unwrap_or(i64::MAX);
-            let delivered = route.amount.min(available).min(route_capacity);
+            let destination_stock = economy.stock(route.to_owner, &route.resource);
+            // Stocks are never negative, so this is the room left before the
+            // destination counter would overflow.
+            let destination_room = i64::MAX - destination_stock;
+            let delivered = route
+                .amount
+                .min(available)
+                .min(route_capacity)
+                .min(destination_room);
             if delivered > 0 {
-                let destination_stock = economy.stock(route.to_owner, &route.resource);
-                if let Some(updated) = destination_stock.checked_add(delivered) {
-                    economy
-                        .inventory
-                        .entry(route.from_owner)
-                        .or_default()
-                        .insert(route.resource.clone(), available - delivered);
-                    economy
-                        .inventory
-                        .entry(route.to_owner)
-                        .or_default()
-                        .insert(route.resource.clone(), updated);
-                    for (edge_id, count) in &edge_use_counts {
-                        if let Some(capacity) = remaining_capacity.get_mut(edge_id) {
-                            *capacity -= delivered * i64::from(*count);
-                        }
+                economy
+                    .inventory
+                    .entry(route.from_owner)
+                    .or_default()
+                    .insert(route.resource.clone(), available - delivered);
+                economy
+                    .inventory
+                    .entry(route.to_owner)
+                    .or_default()
+                    .insert(route.resource.clone(), destination_stock + delivered);
+                for (edge_id, count) in &edge_use_counts {
+                    if let Some(capacity) = remaining_capacity.get_mut(edge_id) {
+                        *capacity -= delivered * i64::from(*count);
                     }
-                    results.push(TradeResult {
-                        route_id: route.id,
-                        delivered,
-                        source_remaining: available - delivered,
-                    });
                 }
-            } else {
-                results.push(TradeResult {
-                    route_id: route.id,
-                    delivered: 0,
-                    source_remaining: available,
-                });
             }
+            results.push(TradeResult {
+                route_id: route.id,
+                delivered,
+                source_remaining: available - delivered,
+            });
         }
         results
     }
@@ -1354,28 +1377,15 @@ impl CombatState {
         let mut results = Vec::with_capacity(ids.len());
         for id in ids {
             let battle = self.battles.remove(&id).expect("battle id from map");
-            let attacker_loss = battle
-                .attacker_strength
-                .max(1)
-                .saturating_mul(battle.defender_strength.max(1))
-                .div_euclid(
-                    battle
-                        .attacker_strength
-                        .saturating_add(battle.defender_strength)
-                        .max(1),
-                );
-            let defender_loss = battle
-                .defender_strength
-                .max(1)
-                .saturating_mul(battle.attacker_strength.max(1))
-                .div_euclid(
-                    battle
-                        .attacker_strength
-                        .saturating_add(battle.defender_strength)
-                        .max(1),
-                );
-            let attacker_remaining = battle.attacker_strength.saturating_sub(attacker_loss);
-            let defender_remaining = battle.defender_strength.saturating_sub(defender_loss);
+            // Both sides lose the same amount: a * b / (a + b).
+            let attacker_strength = i128::from(battle.attacker_strength.max(1));
+            let defender_strength = i128::from(battle.defender_strength.max(1));
+            let losses = i64::try_from(
+                attacker_strength * defender_strength / (attacker_strength + defender_strength),
+            )
+            .unwrap_or(i64::MAX);
+            let attacker_remaining = battle.attacker_strength.saturating_sub(losses);
+            let defender_remaining = battle.defender_strength.saturating_sub(losses);
             let attacker_won = attacker_remaining > defender_remaining;
             let warscore_delta = i16::try_from(
                 (battle
@@ -1385,7 +1395,14 @@ impl CombatState {
                     / 100,
             )
             .unwrap_or(100);
-            let delta = if attacker_won {
+            // Warscore counts for the side that started the war, which is not
+            // always the side attacking in this battle.
+            let war_attackers_won = if diplomacy.is_counterattack(&battle) {
+                !attacker_won
+            } else {
+                attacker_won
+            };
+            let delta = if war_attackers_won {
                 warscore_delta.max(1)
             } else {
                 -warscore_delta.max(1)
@@ -1530,8 +1547,9 @@ impl ResearchState {
     }
 
     pub fn validate(&self) -> Result<(), GameplayError> {
-        for tech in self.technologies.values() {
-            if !valid_key(&tech.id)
+        for (id, tech) in &self.technologies {
+            if *id != tech.id
+                || !valid_key(&tech.id)
                 || tech.required_progress == 0
                 || tech.prerequisites.contains(&tech.id)
             {
@@ -1591,6 +1609,10 @@ impl MissionState {
                 expired.push(id.clone());
                 continue;
             }
+            // Completion is reported once, like finished research.
+            if mission.progress >= mission.required_progress {
+                continue;
+            }
             let progress = self
                 .progress_per_tick
                 .get(&mission.owner)
@@ -1616,8 +1638,8 @@ impl MissionState {
     }
 
     pub fn validate(&self) -> Result<(), GameplayError> {
-        for mission in self.missions.values() {
-            if !valid_key(&mission.id) || mission.required_progress == 0 {
+        for (id, mission) in &self.missions {
+            if *id != mission.id || !valid_key(&mission.id) || mission.required_progress == 0 {
                 return Err(GameplayError::InvalidMission(mission.id.clone()));
             }
         }
@@ -1719,6 +1741,171 @@ mod tests {
     use super::*;
     use moltke_core::{EventId, PlayerId, TriggerExpr};
     use moltke_events::{DecisionDefinition, EventDefinition, EventOption};
+
+    fn war(id: u64) -> War {
+        War {
+            id,
+            casus_belli: "border".to_owned(),
+            attackers: BTreeSet::from([EntityId(1)]),
+            defenders: BTreeSet::from([EntityId(2)]),
+            warscore_bp: 0,
+        }
+    }
+
+    fn offer(id: u64, war_id: u64) -> PeaceOffer {
+        PeaceOffer {
+            id,
+            war_id,
+            proposer: EntityId(1),
+            recipient: EntityId(2),
+            terms: BTreeMap::from([("gold".to_owned(), 1)]),
+            transfers: Vec::new(),
+        }
+    }
+
+    fn single_node_graph() -> MapGraph {
+        let mut graph = MapGraph::default();
+        graph
+            .add_node(moltke_core::MapNode {
+                id: NodeId(1),
+                key: "field".to_owned(),
+                position: None,
+                tags: BTreeSet::new(),
+            })
+            .expect("valid node");
+        graph
+    }
+
+    fn battle(attacker: u64, defender: u64, strengths: (i64, i64)) -> Battle {
+        Battle {
+            id: 1,
+            war_id: 7,
+            location: NodeId(1),
+            attacker: EntityId(attacker),
+            defender: EntityId(defender),
+            attacker_strength: strengths.0,
+            defender_strength: strengths.1,
+        }
+    }
+
+    #[test]
+    fn ending_a_war_drops_its_offers_so_the_campaign_can_still_be_saved() {
+        let endings: [fn(&mut GameplayState); 3] = [
+            |state| drop(state.diplomacy.end_war(7).expect("war ends")),
+            |state| drop(state.diplomacy.accept_peace(1).expect("peace")),
+            |state| drop(state.accept_peace(1).expect("peace")),
+        ];
+        for end in endings {
+            let mut gameplay = GameplayState::default();
+            for id in [7, 8] {
+                gameplay.diplomacy.declare_war(war(id)).expect("war");
+            }
+            for (id, war_id) in [(1, 7), (2, 7), (3, 8)] {
+                gameplay
+                    .diplomacy
+                    .propose_peace(offer(id, war_id))
+                    .expect("offer");
+            }
+            end(&mut gameplay);
+            assert_eq!(
+                gameplay.diplomacy.peace_offers().keys().collect::<Vec<_>>(),
+                [&3]
+            );
+            Campaign::new(Simulation::new(1), gameplay)
+                .to_save_json()
+                .expect("campaign stays saveable");
+        }
+    }
+
+    #[test]
+    fn warscore_follows_the_winner_when_the_defenders_counterattack() {
+        let graph = single_node_graph();
+        for (attacker, defender, expected) in [(1, 2, 5), (2, 1, -5)] {
+            let mut diplomacy = DiplomacyState::default();
+            diplomacy.declare_war(war(7)).expect("war");
+            let mut combat = CombatState::default();
+            combat
+                .add_battle(battle(attacker, defender, (1_000, 500)), &graph)
+                .expect("battle");
+            assert!(combat.resolve_battles(&mut diplomacy)[0].attacker_won);
+            assert_eq!(diplomacy.wars()[&7].warscore_bp, expected);
+        }
+    }
+
+    #[test]
+    fn very_large_battles_do_not_overflow() {
+        let mut combat = CombatState::default();
+        combat
+            .add_battle(
+                battle(1, 2, (6_000_000_000, 6_000_000_000)),
+                &single_node_graph(),
+            )
+            .expect("battle");
+        let result = combat
+            .resolve_battles(&mut DiplomacyState::default())
+            .remove(0);
+        assert_eq!(result.attacker_remaining, 3_000_000_000);
+        assert_eq!(result.defender_remaining, 3_000_000_000);
+    }
+
+    #[test]
+    fn trade_into_a_full_stock_is_reported_and_loses_nothing() {
+        let grain = ResourceId::new("grain").expect("valid resource ID");
+        let mut economy = EconomyState::default();
+        for (owner, amount) in [(1, 10), (2, i64::MAX - 4)] {
+            economy
+                .set_stock(EntityId(owner), grain.clone(), amount)
+                .expect("stock");
+        }
+        let mut logistics = LogisticsState::default();
+        logistics
+            .add_route(
+                TradeRoute {
+                    id: 1,
+                    from_owner: EntityId(1),
+                    to_owner: EntityId(2),
+                    resource: grain.clone(),
+                    amount: 10,
+                    path: Path {
+                        nodes: vec![NodeId(1)],
+                        edges: Vec::new(),
+                        total_cost: 0,
+                    },
+                },
+                &single_node_graph(),
+            )
+            .expect("route");
+        assert_eq!(
+            logistics.advance_routes(&mut economy),
+            [TradeResult {
+                route_id: 1,
+                delivered: 4,
+                source_remaining: 6,
+            }]
+        );
+        assert_eq!(logistics.advance_routes(&mut economy)[0].delivered, 0);
+        assert_eq!(economy.stock(EntityId(1), &grain), 6);
+    }
+
+    #[test]
+    fn finished_missions_are_reported_only_once() {
+        let mut missions = MissionState::default();
+        missions
+            .add_mission(Mission {
+                id: "unite".to_owned(),
+                owner: EntityId(1),
+                progress: 0,
+                required_progress: 2,
+                expires_at: None,
+            })
+            .expect("mission");
+        missions.set_progress_per_tick(EntityId(1), 1);
+        let completions = (1..=5)
+            .flat_map(|tick| missions.advance_all(Tick(tick)))
+            .filter(|result| result.completed)
+            .count();
+        assert_eq!(completions, 1);
+    }
 
     #[test]
     fn failed_production_plan_does_not_commit_earlier_rules() {
